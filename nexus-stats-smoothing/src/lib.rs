@@ -17,12 +17,13 @@
 //! - It should rise and fall at different speeds: [`AsymEma`].
 //! - It may move only so far per sample: [`Slew`].
 //! - The signal has a trend, and an average lags it: [`Holt`].
-//! - It swings between trending and ranging: [`Kama`], which smooths more
-//!   when the signal is choppy.
+//! - It swings between trending and ranging: [`Kama`], a trader's rule
+//!   that smooths more when the signal is choppy.
 //! - A moving target is to be chased without overshoot: [`Spring`].
 //! - Some samples are outliers. In order of how hard they are discounted:
-//!   [`HuberEma`] bounds each step, [`Hampel`] shrinks or rejects them, and
-//!   [`WindowedMedian`] ignores up to half the window.
+//!   [`HuberEma`] bounds each step, [`Hampel`] replaces a spike with the
+//!   window median and leaves the rest alone, and [`WindowedMedian`]
+//!   ignores up to half the window.
 //!
 //! A filter with a noise model, for position and velocity, is `Kalman1d`
 //! in the regression crate's `estimation` module.
@@ -35,8 +36,6 @@
 
 #[cfg(feature = "alloc")]
 extern crate alloc;
-// The old validation macro: only the unconverted `alloc` types still use it.
-#[cfg_attr(feature = "alloc", macro_use)]
 extern crate nexus_stats_core;
 
 mod asym_ema;

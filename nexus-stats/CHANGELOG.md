@@ -12,6 +12,13 @@ contained.
 
 ### Changed (breaking)
 
+- **`smoothing::Hampel` is the published Hampel filter,** with one
+  threshold, and **`smoothing::Kama`'s period counts price changes,** as
+  in Kaufman's rule. Both gave values no reference gives. Both now return
+  `None` until warm, report more from `update` (`Filtered`,
+  `KamaReading`), and have an unchecked `update` beside a
+  `checked_update`. See the smoothing crate's CHANGELOG and the migration
+  guide.
 - **`estimation::GammaPoisson` and `BetaBinomial` are now
   `PoissonEstimator` and `BernoulliEstimator`,** each with a new
   `PoissonModel` or `BernoulliModel` beside it. An estimator fits a
