@@ -671,7 +671,7 @@ fn bench_asym_ema_f64(samples: &mut [u64]) {
 }
 
 fn bench_kama_f64(samples: &mut [u64]) {
-    let mut kama = Kama::builder().window_size(10).build().unwrap();
+    let mut kama = Kama::builder().period(10).build().unwrap();
     let mut rng = 12345u64;
     for _ in 0..WARMUP {
         let _ = kama.update(90.0 + (next_val(&mut rng) % 20) as f64);
@@ -682,7 +682,7 @@ fn bench_kama_f64(samples: &mut [u64]) {
             let _ = kama.update(90.0 + (next_val(&mut rng) % 20) as f64);
         }
         let end = rdtsc_end();
-        black_box(kama.value());
+        black_box(kama.reading());
         *s = (end - start) / BATCH;
     }
 }

@@ -1082,6 +1082,75 @@ let (q1, q3, iqr) = (q.map(|q| q.q1), q.map(|q| q.q3), q.map(|q| q.iqr()));
 - `quantile(q)` still panics on a NaN or out-of-range `q`;
   `checked_quantile(q)` returns the error instead.
 
+### `Hampel` and `Kama`
+
+Both gave values that no reference implementation gives, and both now
+follow their sources. Expect different numbers from each.
+
+**`Hampel`** is the published filter: one threshold, and an outlier is
+replaced by the window median.
+
+```rust
+// before
+let mut filter = HampelF64::builder()
+    .window_size(21)
+    .inner_threshold(2.0)
+    .outer_threshold(3.5)
+    .build()?;
+let value = filter.update(x)?;                    // f64, a Result
+
+// after
+let mut filter = Hampel::builder().window_size(21).threshold(3.0).build()?;
+if let Some(filtered) = filter.update(x) {        // None until the window is full
+    let value = filtered.value();                 // always the filtered value
+    if filtered.is_outlier() { /* x was replaced by the median */ }
+}
+```
+
+- The middle zone is gone. Between the two old thresholds a sample was
+  moved part of the way toward the median. No reference does that. A
+  sample is now kept as it came or replaced by the median.
+- `inner_threshold`, `outer_threshold` and `mad_scale` are replaced by
+  `threshold`, default 3. The MAD scale is fixed at 1.4826.
+- `update` returns `None` while the window fills, where it passed samples
+  through. Use `.map_or(x, |f| f.value())` to keep the old pass-through.
+- `update` reports whether the sample was an outlier, as the references
+  do. `value()` returns the filtered value alone.
+- With more than half the window one value, any sample that differs from
+  the median is replaced. The old code passed it through. On data that
+  repeats, such as a quote that sits still, the first moves away are
+  replaced until they are more than half the window.
+- The default window is 7, not 21.
+
+**`Kama`** counts its period in price changes, as Kaufman's rule does.
+
+```rust
+// before
+let mut kama = KamaF64::builder().window_size(10).build()?;
+let value = kama.update(price)?;                  // Option<f64>, a Result
+let ratio = kama.efficiency_ratio();
+
+// after
+let mut kama = Kama::builder().period(10).build()?;
+if let Some(reading) = kama.update(price) {       // None until 11 prices
+    let (value, ratio) = (reading.value, reading.efficiency_ratio);
+}
+let latest = kama.reading();                      // the same, without an update
+```
+
+- `window_size(n)` took the efficiency ratio over `n - 1` changes.
+  `period(n)` takes it over `n`, as TA-Lib and Tulip do. `period(n - 1)`
+  covers the same changes as before, though a flat window still reads
+  differently (the next point).
+- A flat window has an efficiency ratio of 1, not 0, so the average goes
+  to a price that has stopped moving at the fast speed.
+- `value()` and `efficiency_ratio()` are one `reading()`, a `KamaReading`.
+- `min_samples` is removed. There is no value until `period + 1` prices
+  have arrived, and the price that completes the window is the first.
+
+On both, `update` returns no `Result`. `checked_update` refuses NaN and
+infinity.
+
 ## 5. Checklist
 
 1. Replace the names in tables 1 and 2, builders included.

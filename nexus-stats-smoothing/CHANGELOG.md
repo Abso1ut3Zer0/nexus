@@ -10,6 +10,44 @@ contained.
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- **`Hampel` is the published Hampel filter.** One `threshold`, default 3:
+  a sample more than `threshold * 1.4826 * MAD` from the window median is
+  an outlier and is reported as the median, and every other sample is
+  reported unchanged. This is the filter as R's `pracma::hampel`, MATLAB's
+  `hampel` and Julia's `HampelOutliers` have it, on a trailing window. The
+  earlier three-zone form, which shrank a sample part of the way toward
+  the median between two thresholds, came from no reference and is gone,
+  with `inner_threshold`, `outer_threshold` and `mad_scale`. The default
+  window is 7, MATLAB's.
+- **`Hampel` no longer passes a sample through when the MAD is zero.**
+  With more than half the window one value, every sample that differs
+  from the median is an outlier, as in every reference: the filter is
+  then a median filter.
+- **`Hampel::update` returns `Option<Filtered>`:** the filtered value with
+  a `Classification` of `Inlier` or `Outlier`, and `None` until the window
+  is full. It returned a bare `f64` and passed samples through while
+  filling. `value()` returns the filtered value alone. `window_size()`
+  and `threshold()` read the settings. `count()` no longer counts a NaN,
+  which does not enter the window.
+- **`Kama`'s period counts price changes,** as in Kaufman's rule, TA-Lib
+  and Tulip. `period(10)` takes the efficiency ratio over 10 changes,
+  which is 11 prices. `window_size(10)` took it over 9. The setting is
+  renamed `period`, and `window_size()` is `period()`.
+- **`Kama` takes a flat window as fully efficient.** With every price in
+  the window the same, the ratio is 1 and the average goes to the price
+  at the fast speed. It was 0. TA-Lib and Tulip use 1. The ratio is also
+  kept to 1 against rounding.
+- **`Kama::update` returns `Option<KamaReading>`:** the average with its
+  efficiency ratio, and `None` until `period + 1` prices have arrived.
+  `reading()` returns the same without an update, in place of `value()`
+  and `efficiency_ratio()`. `min_samples` is removed: no reference has
+  it, and below the window it reported raw prices.
+- **`update` no longer validates on either type** and returns no `Result`.
+  `checked_update` refuses NaN and infinity and leaves the state
+  unchanged.
+
 ### Changed (internal)
 
 - `Ema`, `AsymEma`, `HuberEma` and `EwmVar` are built from the shared
