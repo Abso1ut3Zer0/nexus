@@ -14,12 +14,12 @@ use nexus_stats_core::DataError;
 /// ```
 ///
 /// An outlier is reported as the window median. Any other sample is
-/// reported unchanged. The median and the MAD are not moved by a single
-/// spike, so the spike is judged against a yardstick it has not bent.
-/// `1.4826` makes the MAD read as a standard deviation on normal data,
-/// and a threshold of 3 is Pearson's three-sigma rule. See
-/// [Hampel filter](https://en.wikipedia.org/wiki/Median_absolute_deviation)
-/// and Hampel (1974).
+/// reported unchanged. One spike can shift the median and the MAD by a
+/// rank at most, however large it is, so the spike is judged against a
+/// yardstick it has hardly bent. `1.4826` makes the MAD read as a
+/// standard deviation on normal data, and a threshold of 3 is Pearson's
+/// three-sigma rule. See Hampel (1974), and the
+/// [median absolute deviation](https://en.wikipedia.org/wiki/Median_absolute_deviation).
 ///
 /// This is the filter as R's `pracma::hampel`, MATLAB's `hampel` and
 /// Julia's `HampelOutliers` have it, with one difference a stream forces.
@@ -33,7 +33,7 @@ use nexus_stats_core::DataError;
 /// outlier. The filter is then a plain median filter. No reference guards
 /// against this, and neither does this type. On data that repeats, such
 /// as a quote that sits still, the first moves away from the repeated
-/// value are replaced until they make up half the window.
+/// value are replaced until they are more than half the window.
 ///
 /// # Examples
 ///
@@ -128,7 +128,8 @@ impl Filtered {
 
 impl Hampel {
     /// What a MAD is multiplied by to read as a standard deviation on
-    /// normal data: `1 / Phi^-1(3/4)`, as every reference rounds it.
+    /// normal data: `1 / Phi^-1(3/4)`, rounded as R's `pracma`, sktime
+    /// and the Python `hampel` package have it.
     const MAD_TO_SIGMA: f64 = 1.4826;
 
     /// Creates a builder. The window defaults to 7 samples and the
@@ -145,9 +146,10 @@ impl Hampel {
     /// Feeds a sample and reports the filtered value, with whether the
     /// sample was an outlier. `None` until the window is full.
     ///
-    /// Does not validate `sample`. A NaN does not enter the window and is
-    /// reported back as given, an inlier. See
-    /// [`checked_update`](Self::checked_update).
+    /// Does not validate `sample`. A NaN does not enter the window or the
+    /// count. Once the window is full it is reported back as given, an
+    /// inlier, and [`value`](Self::value) is NaN until the next sample.
+    /// See [`checked_update`](Self::checked_update).
     #[inline]
     pub fn update(&mut self, sample: f64) -> Option<Filtered> {
         self.window.update(sample);
@@ -203,7 +205,8 @@ impl Hampel {
         self.threshold
     }
 
-    /// Samples taken since construction or `reset`.
+    /// Samples taken into the window since construction or `reset`. A
+    /// NaN is not one.
     #[inline]
     #[must_use]
     pub fn count(&self) -> u64 {
@@ -485,6 +488,46 @@ mod tests {
         let reported = hampel.update(f64::NAN).unwrap();
         assert!(reported.value().is_nan() && !reported.is_outlier());
         assert_eq!((hampel.median(), hampel.count()), (Some(2.0), 3));
+    }
+
+    /// A NaN while the window fills is dropped, so the window fills one
+    /// sample later. After one on a full window the stored value is NaN.
+    #[test]
+    fn a_nan_is_not_a_sample() {
+        let mut hampel = filter(3, 3.0);
+        for sample in [1.0, f64::NAN, 2.0] {
+            assert_eq!(hampel.update(sample), None);
+        }
+        assert_eq!(hampel.count(), 2);
+        assert!(hampel.update(3.0).is_some());
+        hampel.update(f64::NAN);
+        assert!(hampel.value().unwrap().is_nan());
+        assert_eq!(hampel.update(2.5).unwrap().value(), 2.5);
+    }
+
+    /// An even window: the median is the midpoint of the middle two, and
+    /// so is the MAD, as in SciPy.
+    #[test]
+    fn an_even_window_takes_midpoints() {
+        let mut hampel = filter(4, 3.0);
+        for sample in [1.0, 2.0, 4.0] {
+            hampel.update(sample);
+        }
+        // 1, 2, 4, 30: a median of 3. The deviations 2, 1, 1, 27 have a
+        // MAD of 1.5, so the limit is 3 * 1.4826 * 1.5 = 6.67.
+        let spike = hampel.update(30.0).unwrap();
+        assert_eq!((spike.value(), spike.is_outlier()), (3.0, true));
+    }
+
+    /// One infinity among finite samples is an outlier like any other.
+    #[test]
+    fn update_takes_an_infinity_as_the_arithmetic_gives_it() {
+        let mut hampel = filter(5, 3.0);
+        for sample in [1.0, 2.0, 3.0, 2.0] {
+            hampel.update(sample);
+        }
+        let reported = hampel.update(f64::INFINITY).unwrap();
+        assert_eq!((reported.value(), reported.is_outlier()), (2.0, true));
     }
 
     #[test]

@@ -40,7 +40,7 @@ costs a branch mispredict, about 20 cycles.
 | **Smoothing** | | | |
 | Ema | 5 | 6 | one multiply-add |
 | AsymEma | 12 | 12 | branch + multiply-add |
-| Kama (window 10) | 15 | 25 | O(N) volatility recompute |
+| Kama (period 10) | 15 | 25 | O(N) path recompute. Measured before the period counted changes: to be re-measured |
 | Kalman1d | 26 | 27 | 2x2 predict + update |
 | Holt | 11 | 11 | two smoothing steps |
 | Spring | 13 | 14 | rational approximation of the decay |

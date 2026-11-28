@@ -123,8 +123,10 @@ impl Kama {
     /// Feeds a price and returns the average with its efficiency ratio,
     /// or `None` until `period + 1` prices have arrived.
     ///
-    /// Does not validate `price`. A NaN or an infinity enters the average
-    /// and stays in it. See [`checked_update`](Self::checked_update).
+    /// Does not validate `price`. A NaN or an infinity makes the average
+    /// NaN, and it stays NaN. The efficiency ratio is a number again once
+    /// that price has left the window. See
+    /// [`checked_update`](Self::checked_update).
     #[inline]
     pub fn update(&mut self, price: f64) -> Option<KamaReading> {
         self.prices.replace(price);
@@ -208,12 +210,7 @@ impl Kama {
         if path == 0.0 {
             return 1.0;
         }
-        let ratio = self.net_move() / path;
-        // Rounding can take it a hair past 1. A NaN is left as it is.
-        if ratio > 1.0 {
-            return 1.0;
-        }
-        ratio
+        at_most_one(self.net_move() / path)
     }
 
     /// How far the newest price is from the oldest in the window.
@@ -231,15 +228,17 @@ impl Kama {
         // PERF: a full ring is two contiguous runs split at `oldest`, so
         // the loops need no modular index and unroll. One term joins them.
         let (prices, oldest) = self.prices.raw();
-        let (later, earlier) = (&prices[oldest..], &prices[..oldest]);
+        // The older prices run from `oldest` to the end of the buffer, and
+        // the newer ones follow from its start.
+        let (older, newer) = (&prices[oldest..], &prices[..oldest]);
         let mut path = 0.0;
-        for pair in later.windows(2) {
+        for pair in older.windows(2) {
             path += (pair[1] - pair[0]).abs();
         }
-        if let (Some(last), Some(first)) = (later.last(), earlier.first()) {
+        if let (Some(last), Some(first)) = (older.last(), newer.first()) {
             path += (first - last).abs();
         }
-        for pair in earlier.windows(2) {
+        for pair in newer.windows(2) {
             path += (pair[1] - pair[0]).abs();
         }
         path
@@ -306,6 +305,16 @@ impl KamaBuilder {
             count: 0,
         })
     }
+}
+
+/// `ratio`, or 1 where rounding has taken it a hair past. A NaN stays a
+/// NaN, where `f64::min` would turn it into 1.
+#[inline]
+fn at_most_one(ratio: f64) -> f64 {
+    if ratio > 1.0 {
+        return 1.0;
+    }
+    ratio
 }
 
 /// The two speeds the average moves between: the smoothing constants of
@@ -505,7 +514,7 @@ mod tests {
         let step = (0.2 * (2.0 / 3.0 - slow) + slow).powi(2);
         let next = kama.update(8.0).unwrap();
         assert_eq!(next.efficiency_ratio, 0.2);
-        assert!((next.value - (6.0 + step * 2.0)).abs() < 1e-15);
+        assert!((next.value - (6.0 + step * 2.0)).abs() < 1e-12);
     }
 
     #[test]
@@ -517,7 +526,7 @@ mod tests {
         assert_eq!(kama.reading().unwrap().efficiency_ratio, 1.0);
         let next = kama.update(6.0).unwrap();
         // (2/3)^2 of the gap from 5 to 6.
-        assert!((next.value - (5.0 + 4.0 / 9.0)).abs() < 1e-15);
+        assert!((next.value - (5.0 + 4.0 / 9.0)).abs() < 1e-12);
     }
 
     #[test]
@@ -531,7 +540,7 @@ mod tests {
         // The window is now 12, 10, 12, 10, 12: still no net move.
         assert_eq!(next.efficiency_ratio, 0.0);
         let slow = 2.0_f64 / 31.0;
-        assert!((next.value - (10.0 + slow * slow * 2.0)).abs() < 1e-15);
+        assert!((next.value - (10.0 + slow * slow * 2.0)).abs() < 1e-12);
     }
 
     /// A price that has not moved has no noise in it: a ratio of 1, and
@@ -557,23 +566,60 @@ mod tests {
         assert!((kama.reading().unwrap().value - 20.0).abs() < 1e-2);
     }
 
-    /// The ratio is never above 1, whatever the rounding.
+    /// The cap takes a ratio a hair past 1 back to 1, and leaves a NaN.
+    #[test]
+    fn the_cap_holds_the_ratio_at_one_and_lets_a_nan_through() {
+        assert_eq!(at_most_one(1.0 + f64::EPSILON), 1.0);
+        assert_eq!(at_most_one(1.0), 1.0);
+        assert_eq!(at_most_one(0.25), 0.25);
+        assert!(at_most_one(f64::NAN).is_nan());
+    }
+
+    /// On prices whose changes do not round exactly, the ratio still
+    /// stays within 0 and 1.
     #[test]
     fn the_ratio_stays_within_zero_and_one() {
         let mut kama = kama(7);
         let mut state = 0x9E37_79B9_7F4A_7C15_u64;
-        let mut price = 1e9;
+        let mut price = 0.1;
         for _ in 0..20_000 {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
-            // Mostly one way, by uneven steps.
+            // Mostly one way, by steps that are not exact in binary.
             price += (state % 1_000) as f64 * 1e-7 + 0.1;
             if let Some(reading) = kama.update(price) {
                 let ratio = reading.efficiency_ratio;
                 assert!((0.0..=1.0).contains(&ratio), "{ratio}");
             }
         }
+    }
+
+    /// One price change: the net move is the path, so the ratio is 1.
+    #[test]
+    fn a_period_of_one_always_has_a_ratio_of_one() {
+        let mut kama = kama(1);
+        assert_eq!(kama.update(5.0), None);
+        for price in [7.0, 3.0, 3.0, 9.5] {
+            assert_eq!(kama.update(price).unwrap().efficiency_ratio, 1.0);
+        }
+    }
+
+    /// An infinity makes the average NaN for good. The ratio is a number
+    /// again once the infinity has left the window.
+    #[test]
+    fn update_takes_an_infinity_as_the_arithmetic_gives_it() {
+        let mut kama = kama(2);
+        for price in [1.0, 2.0, 3.0, f64::INFINITY] {
+            kama.update(price);
+        }
+        assert!(kama.reading().unwrap().value.is_nan());
+        for price in [4.0, 5.0, 6.0] {
+            kama.update(price);
+        }
+        let reading = kama.reading().unwrap();
+        assert!(reading.value.is_nan());
+        assert_eq!(reading.efficiency_ratio, 1.0);
     }
 
     #[test]

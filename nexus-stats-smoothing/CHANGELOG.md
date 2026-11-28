@@ -28,7 +28,9 @@ contained.
 - **`Hampel::update` returns `Option<Filtered>`:** the filtered value with
   a `Classification` of `Inlier` or `Outlier`, and `None` until the window
   is full. It returned a bare `f64` and passed samples through while
-  filling. `value()` returns the filtered value alone.
+  filling. `value()` returns the filtered value alone. `window_size()`
+  and `threshold()` read the settings. `count()` no longer counts a NaN,
+  which does not enter the window.
 - **`Kama`'s period counts price changes,** as in Kaufman's rule, TA-Lib
   and Tulip. `period(10)` takes the efficiency ratio over 10 changes,
   which is 11 prices. `window_size(10)` took it over 9. The setting is

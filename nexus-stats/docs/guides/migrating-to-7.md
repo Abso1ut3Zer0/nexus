@@ -1119,7 +1119,7 @@ if let Some(filtered) = filter.update(x) {        // None until the window is fu
 - With more than half the window one value, any sample that differs from
   the median is replaced. The old code passed it through. On data that
   repeats, such as a quote that sits still, the first moves away are
-  replaced until they make up half the window.
+  replaced until they are more than half the window.
 - The default window is 7, not 21.
 
 **`Kama`** counts its period in price changes, as Kaufman's rule does.
@@ -1139,8 +1139,9 @@ let latest = kama.reading();                      // the same, without an update
 ```
 
 - `window_size(n)` took the efficiency ratio over `n - 1` changes.
-  `period(n)` takes it over `n`, as TA-Lib and Tulip do. For the numbers
-  you had, use `period(n - 1)`.
+  `period(n)` takes it over `n`, as TA-Lib and Tulip do. `period(n - 1)`
+  covers the same changes as before, though a flat window still reads
+  differently (the next point).
 - A flat window has an efficiency ratio of 1, not 0, so the average goes
   to a price that has stopped moving at the fast speed.
 - `value()` and `efficiency_ratio()` are one `reading()`, a `KamaReading`.
