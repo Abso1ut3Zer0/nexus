@@ -22,7 +22,7 @@ Every other concept (smoothing, detection, monitoring, control, normalization, r
 - **A reading is an `Option`.** `None` until there is enough data, never a placeholder value.
 - **A published algorithm is implemented as published.** A type that comes from a paper or a standard follows it. Where floating point needs more care than the source gives (cancellation, overflow, a divisor near zero), the type adds the guard practitioners use, and its docs say which.
 
-**Not yet migrated:** `CovarianceMatrix`, `Percentile`. They have not been moved to these guarantees. Most still validate in `update` and return a `Result`.
+**Not yet migrated:** `CovarianceMatrix`. It has not been moved to these guarantees: it still validates in `update` and returns a `Result`.
 
 ## License
 

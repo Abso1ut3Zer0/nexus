@@ -2427,9 +2427,7 @@ fn main() {
     bench_two_scale_rv_f64(&mut buf);
     print_row("TwoScaleRv::update", &mut buf);
     let mut pct = Percentile::new(0.99).unwrap();
-    bench_feed(&mut buf, &mut pct, |p, v| {
-        let _ = p.update(v);
-    });
+    bench_feed(&mut buf, &mut pct, Percentile::update);
     print_row("Percentile(p99)::update", &mut buf);
     let mut hit = HitRate::builder().alpha(0.05).build().unwrap();
     bench_feed(&mut buf, &mut hit, |h, v| {

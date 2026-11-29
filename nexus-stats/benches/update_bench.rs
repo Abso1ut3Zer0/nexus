@@ -167,23 +167,23 @@ fn bench_harmonic_mean(c: &mut Criterion) {
 
 fn bench_percentile_p50(c: &mut Criterion) {
     let mut rng = Lcg::new(42);
-    let mut p = Percentile::builder().percentile(0.5).build().unwrap();
+    let mut p = Percentile::new(0.5).unwrap();
     for _ in 0..1000 {
-        let _ = p.update(rng.next_f64());
+        p.update(rng.next_f64());
     }
     c.bench_function("Percentile::update (p50)", |b| {
-        b.iter(|| p.update(black_box(rng.next_f64())).unwrap())
+        b.iter(|| p.update(black_box(rng.next_f64())))
     });
 }
 
 fn bench_percentile_p99(c: &mut Criterion) {
     let mut rng = Lcg::new(42);
-    let mut p = Percentile::builder().percentile(0.99).build().unwrap();
+    let mut p = Percentile::new(0.99).unwrap();
     for _ in 0..1000 {
-        let _ = p.update(rng.next_f64());
+        p.update(rng.next_f64());
     }
     c.bench_function("Percentile::update (p99)", |b| {
-        b.iter(|| p.update(black_box(rng.next_f64())).unwrap())
+        b.iter(|| p.update(black_box(rng.next_f64())))
     });
 }
 
