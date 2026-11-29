@@ -2,7 +2,7 @@
 //! several types share. Operations on numbers are in [`math`](crate::math).
 
 use crate::Tick;
-use crate::math::{MulAdd, alpha_from_span, in_unit_interval};
+use crate::math::{Deviation, MulAdd, alpha_from_span, in_unit_interval, step_mean};
 #[cfg(any(feature = "std", feature = "libm"))]
 use crate::math::{alpha_from_halflife, positive_finite, sqrt};
 
@@ -196,6 +196,12 @@ impl<T: Tick> LastTime<T> {
         Self { last: None }
     }
 
+    /// A clock that starts at `time`: nothing before it is taken.
+    #[must_use]
+    pub const fn starting_at(time: T) -> Self {
+        Self { last: Some(time) }
+    }
+
     /// The latest time taken, or `None` before the first.
     #[inline]
     #[must_use]
@@ -251,6 +257,95 @@ impl<T: Tick> LastTime<T> {
 impl<T: Tick> Default for LastTime<T> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// A running mean and the sum of squared distances from it: the state of
+/// Welford's algorithm, and of West's for weighted samples.
+///
+/// The sum of squares is built from each sample's distance from the mean
+/// before and after the mean took it in, so two large totals are never
+/// subtracted. The variance is the squares over the weight, by whichever
+/// divisor the type wants.
+///
+/// It does not hold the weight. A count, an exposure and a decaying sum
+/// are each kept differently, so the type keeps its own and passes each
+/// sample's `share`: its weight over the total weight with it included.
+/// For a plain mean that is `1 / count`.
+///
+/// Each method returns the sample's [`Deviation`], for a type that sums
+/// more than squares.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MeanSquares {
+    mean: f64,
+    squares: f64,
+}
+
+impl MeanSquares {
+    /// Nothing recorded.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self::from_parts(0.0, 0.0)
+    }
+
+    /// A mean and a sum of squares as they stand. Not validated.
+    #[must_use]
+    pub const fn from_parts(mean: f64, squares: f64) -> Self {
+        Self { mean, squares }
+    }
+
+    /// Records one sample of weight 1.
+    #[inline]
+    pub fn record(&mut self, sample: f64, share: f64) -> Deviation {
+        let deviation = step_mean(&mut self.mean, sample, share);
+        self.squares += deviation.before * deviation.after;
+        deviation
+    }
+
+    /// Records one sample of the given `weight`.
+    #[inline]
+    pub fn record_weighted(&mut self, sample: f64, weight: f64, share: f64) -> Deviation {
+        let deviation = step_mean(&mut self.mean, sample, share);
+        self.squares = (weight * deviation.before).fma(deviation.after, self.squares);
+        deviation
+    }
+
+    /// Records one sample of weight 1 after everything held has faded to
+    /// the fraction `kept` of its weight, as in an exponentially weighted
+    /// variance.
+    #[inline]
+    pub fn record_fading(&mut self, sample: f64, share: f64, kept: f64) -> Deviation {
+        let deviation = step_mean(&mut self.mean, sample, share);
+        self.squares = kept.fma(self.squares, deviation.before * deviation.after);
+        deviation
+    }
+
+    /// Records `times` samples of one value in a single step. `share` is
+    /// their weight together over the total with them included.
+    ///
+    /// The same as recording them one at a time, to within rounding.
+    #[inline]
+    pub fn record_repeated(&mut self, sample: f64, times: f64, share: f64) {
+        let before = sample - self.mean;
+        // Each sits `before` from the old mean, and the old samples' weight
+        // is the `1 - share` left: `n k / (n + k)` in counts.
+        self.squares = (before * before).fma(times * (1.0 - share), self.squares);
+        self.mean = before.fma(share, self.mean);
+    }
+
+    /// The mean.
+    #[inline]
+    #[must_use]
+    pub const fn mean(&self) -> f64 {
+        self.mean
+    }
+
+    /// The sum of squared distances from the mean, weighted as recorded.
+    #[inline]
+    #[must_use]
+    pub const fn squares(&self) -> f64 {
+        self.squares
     }
 }
 
@@ -597,5 +692,74 @@ mod tests {
         assert!(!last.would_go_back(1.5));
         assert!(!last.would_go_back(f64::INFINITY));
         assert!(last.would_go_back(f64::NEG_INFINITY));
+    }
+
+    /// The mean and squares of 2, 4, 4, 4, 5, 5, 7, 9: a mean of 5 and a
+    /// sum of squares of 32.
+    #[test]
+    fn mean_squares_is_welfords_algorithm() {
+        let mut spread = MeanSquares::new();
+        for (count, sample) in [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+            .into_iter()
+            .enumerate()
+        {
+            let deviation = spread.record(sample, 1.0 / (count + 1) as f64);
+            assert_eq!(deviation.after, sample - spread.mean());
+        }
+        assert_eq!((spread.mean(), spread.squares()), (5.0, 32.0));
+    }
+
+    /// A sample of weight 3 is three samples of weight 1.
+    #[test]
+    fn a_weighted_sample_is_that_many_plain_ones() {
+        let (mut weighted, mut plain) = (MeanSquares::new(), MeanSquares::new());
+        weighted.record_weighted(10.0, 1.0, 1.0);
+        weighted.record_weighted(4.0, 3.0, 3.0 / 4.0);
+        for (count, sample) in [10.0, 4.0, 4.0, 4.0].into_iter().enumerate() {
+            plain.record(sample, 1.0 / (count + 1) as f64);
+        }
+        assert!((weighted.mean() - plain.mean()).abs() < 1e-15);
+        assert!((weighted.squares() - plain.squares()).abs() < 1e-13);
+    }
+
+    /// Many of one value at once are the same as one at a time.
+    #[test]
+    fn repeated_samples_are_the_same_as_one_at_a_time() {
+        let (mut together, mut one_by_one) = (MeanSquares::new(), MeanSquares::new());
+        let mut count = 0.0;
+        for sample in [4.0, 1.0, 7.0] {
+            count += 1.0;
+            together.record(sample, 1.0 / count);
+            one_by_one.record(sample, 1.0 / count);
+        }
+        together.record_repeated(2.5, 1_000.0, 1_000.0 / 1_003.0);
+        for _ in 0..1_000 {
+            count += 1.0;
+            one_by_one.record(2.5, 1.0 / count);
+        }
+        assert!((together.mean() / one_by_one.mean() - 1.0).abs() < 1e-12);
+        assert!((together.squares() / one_by_one.squares() - 1.0).abs() < 1e-12);
+        // Into nothing held, they are the whole of it.
+        let mut fresh = MeanSquares::new();
+        fresh.record_repeated(3.0, 5.0, 1.0);
+        assert_eq!((fresh.mean(), fresh.squares()), (3.0, 0.0));
+    }
+
+    /// Fading scales the squares held before the new sample's term.
+    #[test]
+    fn fading_scales_what_is_held() {
+        let mut spread = MeanSquares::from_parts(10.0, 8.0);
+        // The mean steps half way to 14: 4 away before, 2 after.
+        let deviation = spread.record_fading(14.0, 0.5, 0.25);
+        assert_eq!((deviation.before, deviation.after), (4.0, 2.0));
+        // A quarter of the 8 held, and 4 times 2 for the new sample.
+        assert_eq!((spread.mean(), spread.squares()), (12.0, 10.0));
+    }
+
+    #[test]
+    fn a_clock_started_at_a_time_takes_nothing_before_it() {
+        let last = LastTime::starting_at(100_u64);
+        assert_eq!(last.get(), Some(100));
+        assert!(last.would_go_back(99) && !last.would_go_back(100));
     }
 }

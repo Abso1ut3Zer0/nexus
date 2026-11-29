@@ -29,7 +29,7 @@
 //! on a small sample, compute them offline with SciPy or R.
 
 use nexus_stats_core::math::probability::{normal_quantile, normal_upper_tail};
-use nexus_stats_core::math::{MulAdd, exp, exp_m1, ln, ln_1p, powf, sqrt};
+use nexus_stats_core::math::{MulAdd, at_least, at_most, exp, exp_m1, ln, ln_1p, powf, sqrt};
 
 /// An estimate of both ends of an equal-tailed interval of a
 /// `Gamma(shape, 1)`, by Wilson and Hilferty's closed form (1931).
@@ -87,16 +87,6 @@ pub(crate) fn gamma_interval_between(lower_shape: f64, upper_shape: f64, tail: f
     )
 }
 
-/// `x`, or zero where it is below zero. NaN stays NaN, where `f64::max`
-/// would turn it into a number.
-#[inline]
-fn not_below_zero(x: f64) -> f64 {
-    if x < 0.0 {
-        return 0.0;
-    }
-    x
-}
-
 /// An estimate of both ends of an equal-tailed interval of a count with
 /// the given `mean` and `dispersion`, its variance over its mean: the
 /// interval of the Gamma with that mean and variance.
@@ -128,7 +118,8 @@ pub(crate) fn count_interval_approx(mean: f64, dispersion: f64, tail: f64) -> (f
 fn wilson_hilferty(shape: f64, z: f64) -> f64 {
     let variance = 1.0 / (9.0 * shape);
     let cube_root = z.fma(sqrt(variance), 1.0 - variance);
-    not_below_zero(shape * cube_root * cube_root * cube_root)
+    // Zero where the cube root would be below zero. A NaN stays a NaN.
+    at_least(shape * cube_root * cube_root * cube_root, 0.0)
 }
 
 /// An estimate of both ends of an equal-tailed interval of a
@@ -249,20 +240,12 @@ pub(crate) fn beta_one_sided_interval_approx(alpha: f64, beta: f64, tail: f64) -
         rare_side(wilson_hilferty(small, z)),
     );
     // At an extreme confidence the form overshoots the far edge.
+    let within_unit = |x: f64| at_most(at_least(x, 0.0), 1.0);
     let (near, far) = (within_unit(near), within_unit(far));
     if alpha < beta {
         return (near, far);
     }
     (1.0 - far, 1.0 - near)
-}
-
-/// `x` kept to `[0, 1]`. NaN stays NaN.
-#[inline]
-fn within_unit(x: f64) -> f64 {
-    if x > 1.0 {
-        return 1.0;
-    }
-    not_below_zero(x)
 }
 
 /// Abramowitz and Stegun's 26.5.22: the value a `Beta(alpha, beta)` is

@@ -1,7 +1,7 @@
 use core::marker::PhantomData;
 
-use nexus_stats_core::math::{MulAdd, sqrt, step_mean};
-use nexus_stats_core::parts::LastTime;
+use nexus_stats_core::math::{MulAdd, sqrt};
+use nexus_stats_core::parts::{LastTime, MeanSquares};
 use nexus_stats_core::{DataError, FitError, Span, Tick};
 
 /// Intensity of a self-exciting (Hawkes) point process with an
@@ -462,13 +462,11 @@ impl<T: Tick> HawkesEstimator<T> {
     /// An estimator with nothing seen, whose first window starts at
     /// `start`. Nothing before `start` is taken.
     fn starting_at(window: f64, decay: f64, start: T) -> Self {
-        let mut last = LastTime::new();
-        last.set(start);
         Self {
             window,
             decay,
             origin: start,
-            last,
+            last: LastTime::starting_at(start),
             open: OpenWindow::default(),
             closed: WindowCounts::default(),
         }
@@ -579,15 +577,14 @@ struct OpenWindow {
     events: u64,
 }
 
-/// The running mean and scatter of the counts of the closed windows, by
-/// Welford's algorithm.
+/// The counts of the closed windows: how many, and their running mean
+/// and scatter, by Welford's algorithm.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct WindowCounts {
     windows: u64,
     events: u64,
-    mean: f64,
-    /// The sum of squared distances from the mean.
-    squares: f64,
+    /// The mean count, and the sum of squared distances from it.
+    counts: MeanSquares,
 }
 
 impl WindowCounts {
@@ -595,8 +592,7 @@ impl WindowCounts {
     fn record(&mut self, count: u64) {
         self.windows += 1;
         self.events += count;
-        let step = step_mean(&mut self.mean, count as f64, 1.0 / self.windows as f64);
-        self.squares = step.before.fma(step.after, self.squares);
+        self.counts.record(count as f64, 1.0 / self.windows as f64);
     }
 
     /// Records `empty` windows with no events, in one step.
@@ -605,18 +601,20 @@ impl WindowCounts {
         if empty == 0 {
             return;
         }
-        let (had, empty_windows) = (self.windows as f64, empty as f64);
-        let kept = had / (had + empty_windows);
-        // Zeros pull the mean down by `kept`, and each sits the old mean
-        // away from it.
-        self.squares = (self.mean * self.mean).fma(empty_windows * kept, self.squares);
-        self.mean *= kept;
         self.windows += empty;
+        let empty = empty as f64;
+        self.counts
+            .record_repeated(0.0, empty, empty / self.windows as f64);
+    }
+
+    #[inline]
+    fn mean(self) -> f64 {
+        self.counts.mean()
     }
 
     #[inline]
     fn variance(self) -> f64 {
-        self.squares / (self.windows - 1) as f64
+        self.counts.squares() / (self.windows - 1) as f64
     }
 }
 
@@ -665,7 +663,7 @@ impl HawkesSummary {
         if self.closed.windows == 0 {
             return None;
         }
-        Some(self.closed.mean / self.window)
+        Some(self.closed.mean() / self.window)
     }
 
     /// The variance of the count in a window over its mean. `None` until
@@ -684,7 +682,7 @@ impl HawkesSummary {
         if self.closed.windows < 2 || self.closed.events == 0 {
             return None;
         }
-        Some(self.closed.variance() / self.closed.mean)
+        Some(self.closed.variance() / self.closed.mean())
     }
 
     /// The expected number of events one event sets off, `alpha / beta`:
@@ -1090,7 +1088,7 @@ mod tests {
             one_by_one.record(0);
         }
         assert_eq!(together.windows, one_by_one.windows);
-        assert!((together.mean / one_by_one.mean - 1.0).abs() < 1e-12);
+        assert!((together.mean() / one_by_one.mean() - 1.0).abs() < 1e-12);
         assert!((together.variance() / one_by_one.variance() - 1.0).abs() < 1e-12);
 
         let mut fit = fitter::<f64>(1.0, 0.0);

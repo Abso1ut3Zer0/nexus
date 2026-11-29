@@ -1,5 +1,5 @@
 use nexus_stats_core::DataError;
-use nexus_stats_core::math::MulAdd;
+use nexus_stats_core::math::{MulAdd, at_most};
 use nexus_stats_core::storage::Ring;
 
 /// Kaufman's adaptive moving average: an average that follows a trend
@@ -210,7 +210,8 @@ impl Kama {
         if path == 0.0 {
             return 1.0;
         }
-        at_most_one(self.net_move() / path)
+        // Rounding can take it a hair past 1. A NaN stays a NaN.
+        at_most(self.net_move() / path, 1.0)
     }
 
     /// How far the newest price is from the oldest in the window.
@@ -305,16 +306,6 @@ impl KamaBuilder {
             count: 0,
         })
     }
-}
-
-/// `ratio`, or 1 where rounding has taken it a hair past. A NaN stays a
-/// NaN, where `f64::min` would turn it into 1.
-#[inline]
-fn at_most_one(ratio: f64) -> f64 {
-    if ratio > 1.0 {
-        return 1.0;
-    }
-    ratio
 }
 
 /// The two speeds the average moves between: the smoothing constants of
@@ -564,15 +555,6 @@ mod tests {
             kama.update(20.0);
         }
         assert!((kama.reading().unwrap().value - 20.0).abs() < 1e-2);
-    }
-
-    /// The cap takes a ratio a hair past 1 back to 1, and leaves a NaN.
-    #[test]
-    fn the_cap_holds_the_ratio_at_one_and_lets_a_nan_through() {
-        assert_eq!(at_most_one(1.0 + f64::EPSILON), 1.0);
-        assert_eq!(at_most_one(1.0), 1.0);
-        assert_eq!(at_most_one(0.25), 0.25);
-        assert!(at_most_one(f64::NAN).is_nan());
     }
 
     /// On prices whose changes do not round exactly, the ratio still

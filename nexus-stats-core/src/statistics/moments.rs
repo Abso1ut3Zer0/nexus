@@ -1,5 +1,5 @@
 use crate::math::MulAdd;
-use crate::math::step_mean;
+use crate::parts::MeanSquares;
 
 /// Mean, variance, skewness and kurtosis of everything seen so far.
 ///
@@ -29,8 +29,10 @@ use crate::math::step_mean;
 #[derive(Debug, Clone)]
 pub struct Moments {
     count: u64,
-    mean: f64,
-    m2: f64,
+    /// The mean and the sum of squared distances from it.
+    spread: MeanSquares,
+    /// The sums of the third and fourth powers of those distances. Each
+    /// update of them uses the lower sums as they were before the sample.
     m3: f64,
     m4: f64,
 }
@@ -80,8 +82,7 @@ impl Moments {
     pub const fn new() -> Self {
         Self {
             count: 0,
-            mean: 0.0,
-            m2: 0.0,
+            spread: MeanSquares::new(),
             m3: 0.0,
             m4: 0.0,
         }
@@ -109,7 +110,9 @@ impl Moments {
         // PERF: a reciprocal that depends only on the count, so the division
         // is off the mean's dependency chain.
         let weight = 1.0 / n;
-        let deviation = step_mean(&mut self.mean, sample, weight);
+        // The squares as they were before this sample, for the sums above.
+        let m2 = self.spread.squares();
+        let deviation = self.spread.record(sample, weight);
         // How far the mean moved, and what the sample adds to `m2`.
         let step = deviation.before * weight;
         let spread = deviation.before * deviation.after;
@@ -122,13 +125,13 @@ impl Moments {
         //
         //   m4 += spread * (step² * (n² - 3n + 3)) + 6 * step² * m2 - 4 * step * m3
         //   m3 += spread * step * (n - 2) - 3 * step * m2
-        //   m2 += spread
+        //
+        // `m2 += spread` is the shared part's step, taken above.
         let poly = n.fma(n - 3.0, 3.0);
         // `step_sq * poly` first: `spread * step_sq` can underflow.
-        let m4_from_m2 = spread.fma(step_sq * poly, 6.0 * step_sq * self.m2);
+        let m4_from_m2 = spread.fma(step_sq * poly, 6.0 * step_sq * m2);
         self.m4 += (-4.0 * step).fma(self.m3, m4_from_m2);
-        self.m3 += (spread * step).fma(n - 2.0, -3.0 * step * self.m2);
-        self.m2 += spread;
+        self.m3 += (spread * step).fma(n - 2.0, -3.0 * step * m2);
     }
 
     /// Checked update. Feeds `sample`, or returns an error and leaves the
@@ -174,7 +177,7 @@ impl Moments {
             return None;
         }
 
-        Some(self.mean)
+        Some(self.spread.mean())
     }
 
     /// Sample variance (N-1 denominator), or `None` if < 2 samples.
@@ -184,7 +187,7 @@ impl Moments {
             return None;
         }
 
-        Some(self.m2 / (self.count - 1) as f64)
+        Some(self.spread.squares() / (self.count - 1) as f64)
     }
 
     /// Population variance (N denominator), or `None` if empty.
@@ -194,7 +197,7 @@ impl Moments {
             return None;
         }
 
-        Some(self.m2 / self.count as f64)
+        Some(self.spread.squares() / self.count as f64)
     }
 
     /// Sample standard deviation, or `None` if < 2 samples.
@@ -236,8 +239,8 @@ impl Moments {
             return None;
         }
         let n = self.count as f64;
-        let variance = self.m2 / n;
-        if variance <= crate::math::rounding_variance(self.mean) {
+        let variance = self.spread.squares() / n;
+        if variance <= crate::math::rounding_variance(self.spread.mean()) {
             return None;
         }
         let variance_sq = variance * variance;
@@ -292,16 +295,16 @@ impl Moments {
             n_a,
             n_b,
             n: n_a + n_b,
-            delta: other.mean - self.mean,
+            delta: other.spread.mean() - self.spread.mean(),
         };
         // Each uses the lower sums as they were before the merge.
         let m4 = self.merged_m4(other, pair);
         let m3 = self.merged_m3(other, pair);
         let m2 = self.merged_m2(other, pair);
 
-        self.mean += pair.delta * pair.n_b / pair.n;
+        let mean = self.spread.mean() + pair.delta * pair.n_b / pair.n;
+        self.spread = MeanSquares::from_parts(mean, m2);
         self.count += other.count;
-        self.m2 = m2;
         self.m3 = m3;
         self.m4 = m4;
     }
@@ -316,7 +319,7 @@ impl Moments {
     fn merged_m2(&self, other: &Self, pair: Pair) -> f64 {
         let Pair { n_a, n_b, n, delta } = pair;
         let delta2 = delta * delta;
-        self.m2 + other.m2 + delta2 * n_a * n_b / n
+        self.spread.squares() + other.spread.squares() + delta2 * n_a * n_b / n
     }
 
     /// The sum of cubed deviations of the two sets together.
@@ -326,7 +329,7 @@ impl Moments {
         self.m3
             + other.m3
             + delta3 * n_a * n_b * (n_a - n_b) / (n * n)
-            + 3.0 * delta * n_a.fma(other.m2, -(n_b * self.m2)) / n
+            + 3.0 * delta * n_a.fma(other.spread.squares(), -(n_b * self.spread.squares())) / n
     }
 
     /// The sum of fourth-power deviations of the two sets together.
@@ -338,7 +341,10 @@ impl Moments {
         self.m4
             + other.m4
             + delta4 * n_a * n_b * n_b.fma(n_b, n_a.fma(n_a, -(n_a * n_b))) / (n * n * n)
-            + 6.0 * delta2 * (n_a * n_a).fma(other.m2, n_b * n_b * self.m2) / (n * n)
+            + 6.0
+                * delta2
+                * (n_a * n_a).fma(other.spread.squares(), n_b * n_b * self.spread.squares())
+                / (n * n)
             + 4.0 * delta * n_a.fma(other.m3, -(n_b * self.m3)) / n
     }
 }
@@ -646,8 +652,7 @@ mod tests {
         let count = 100_000_000_000_000_000_u64;
         let mut m = Moments {
             count,
-            mean: 0.0,
-            m2: count as f64 * s * s,
+            spread: MeanSquares::from_parts(0.0, count as f64 * s * s),
             m3: 0.0,
             m4: 0.0,
         };

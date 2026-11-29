@@ -1,6 +1,5 @@
 use nexus_stats_core::math::MulAdd;
-use nexus_stats_core::math::step_mean;
-use nexus_stats_core::parts::{EwWeight, Warmup};
+use nexus_stats_core::parts::{EwWeight, MeanSquares, Warmup};
 
 /// Exponentially weighted mean and variance.
 ///
@@ -34,9 +33,8 @@ pub struct EwmVar {
     alpha: f64,
     /// `1 - alpha`: what one sample does to every earlier weight.
     decay: f64,
-    mean: f64,
-    /// Weighted sum of squared deviations from the mean.
-    squared_deviations: f64,
+    /// The mean, and the weighted sum of squared deviations from it.
+    spread: MeanSquares,
     /// Sum of the weights.
     weight: f64,
     /// Sum of the squared weights.
@@ -96,10 +94,8 @@ impl EwmVar {
         self.weight = self.decay.fma(self.weight, 1.0);
         self.weight_squares = (self.decay * self.decay).fma(self.weight_squares, 1.0);
 
-        let deviation = step_mean(&mut self.mean, sample, 1.0 / self.weight);
-        self.squared_deviations = self
-            .decay
-            .fma(self.squared_deviations, deviation.before * deviation.after);
+        self.spread
+            .record_fading(sample, 1.0 / self.weight, self.decay);
 
         self.value()
     }
@@ -158,8 +154,8 @@ impl EwmVar {
         }
 
         Some(MeanVariance {
-            mean: self.mean,
-            variance: self.squared_deviations / divisor,
+            mean: self.spread.mean(),
+            variance: self.spread.squares() / divisor,
         })
     }
 
@@ -189,8 +185,7 @@ impl EwmVar {
         self.warmup.reset();
 
         let Some(seed) = self.seed else {
-            self.mean = 0.0;
-            self.squared_deviations = 0.0;
+            self.spread = MeanSquares::new();
             self.weight = 0.0;
             self.weight_squares = 0.0;
             return;
@@ -200,8 +195,10 @@ impl EwmVar {
         // 1 / (1 - decay^2).
         self.weight = 1.0 / self.alpha;
         self.weight_squares = 1.0 / (self.alpha * (2.0 - self.alpha));
-        self.mean = seed.mean;
-        self.squared_deviations = seed.variance * (self.weight - self.weight_squares / self.weight);
+        self.spread = MeanSquares::from_parts(
+            seed.mean,
+            seed.variance * (self.weight - self.weight_squares / self.weight),
+        );
     }
 
     /// Resets to no samples, starting from `mean` and `variance` as a new
@@ -309,8 +306,7 @@ impl EwmVarBuilder {
         let mut tracker = EwmVar {
             alpha,
             decay: 1.0 - alpha,
-            mean: 0.0,
-            squared_deviations: 0.0,
+            spread: MeanSquares::new(),
             weight: 0.0,
             weight_squares: 0.0,
             warmup: Warmup::new(self.min_samples, self.seed.is_some()),

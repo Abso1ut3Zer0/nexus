@@ -447,6 +447,30 @@ pub fn nonnegative_finite(x: f64) -> bool {
     x.is_finite() && x >= 0.0
 }
 
+/// `x`, or `low` where `x` is below it. A NaN stays a NaN, where
+/// `f64::max` would return `low`.
+///
+/// A reading clamped with this still shows a corrupt state as NaN.
+#[inline]
+#[must_use]
+pub fn at_least(x: f64, low: f64) -> f64 {
+    if x < low {
+        return low;
+    }
+    x
+}
+
+/// `x`, or `high` where `x` is above it. A NaN stays a NaN, where
+/// `f64::min` would return `high`.
+#[inline]
+#[must_use]
+pub fn at_most(x: f64, high: f64) -> f64 {
+    if x > high {
+        return high;
+    }
+    x
+}
+
 /// `true` for a value strictly inside `(0, 1)`; `false` for NaN.
 #[inline]
 #[must_use]
@@ -615,5 +639,20 @@ mod tests {
                 "exp_f32({x}) = {f32_result}, expected ≈ {f64_result}"
             );
         }
+    }
+
+    /// The clamps hold a number to its bound and let a NaN through, where
+    /// `f64::max` and `f64::min` would hide it.
+    #[test]
+    fn at_least_and_at_most_keep_a_nan() {
+        assert_eq!(super::at_least(-0.5, 0.0), 0.0);
+        assert_eq!(super::at_least(0.25, 0.0), 0.25);
+        assert_eq!(super::at_most(1.0 + f64::EPSILON, 1.0), 1.0);
+        assert_eq!(super::at_most(0.25, 1.0), 0.25);
+        assert!(super::at_least(f64::NAN, 0.0).is_nan());
+        assert!(super::at_most(f64::NAN, 1.0).is_nan());
+        // What the std forms do with the same NaN.
+        assert_eq!(f64::NAN.max(0.0), 0.0);
+        assert_eq!(f64::NAN.min(1.0), 1.0);
     }
 }
