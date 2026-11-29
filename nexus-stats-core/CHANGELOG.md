@@ -10,6 +10,22 @@ contained.
 
 ## [Unreleased]
 
+### Changed (internal)
+
+- **`parts::MeanSquares`** (doc-hidden): a running mean and the sum of
+  squared distances from it, the state of Welford's algorithm and of
+  West's for weighted samples. `record`, `record_weighted` and
+  `record_fading` each take the sample's share of the total weight,
+  which the type using it keeps, and return the sample's deviation.
+  `record_repeated` folds in many samples of one value at once. `Welford` is built from it. So are `Covariance`,
+  as two of them and a cross term, and `Moments`, as one with its third
+  and fourth sums. `EwmVar`, `PoissonEstimator` and `HawkesEstimator`
+  use it in their crates. No change in results.
+- `math::at_least` and `math::at_most` (doc-hidden): clamps that leave a
+  NaN a NaN, where `f64::max` and `f64::min` would turn it into the
+  bound. For a reading that must still show a corrupt state.
+- `parts::LastTime::starting_at`: a clock that starts at a given time.
+
 ### Added
 
 - **`Confidence`:** the confidence of an interval, a probability strictly

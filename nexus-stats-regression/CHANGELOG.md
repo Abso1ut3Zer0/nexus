@@ -10,6 +10,16 @@ contained.
 
 ## [Unreleased]
 
+### Changed (internal)
+
+- `PoissonEstimator` and `HawkesEstimator` keep their running mean and
+  squared deviations in the shared `MeanSquares` part, the closed-form
+  intervals clamp with the shared `math::at_least` and `math::at_most`,
+  and `HawkesEstimator` starts its clock with `LastTime::starting_at`.
+  `PoissonEstimator`'s results are unchanged. `HawkesEstimator`'s can
+  differ in the last bit on a build with FMA, where the step for a
+  closed window is no longer fused.
+
 ### Changed (breaking)
 
 - **A fitted family is two types: an estimator and a model.**

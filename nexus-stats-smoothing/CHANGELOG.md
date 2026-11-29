@@ -53,6 +53,9 @@ contained.
 - `Ema`, `AsymEma`, `HuberEma` and `EwmVar` are built from the shared
   `Weight` and `Warmup` parts, as `Holt` and `Spring` are. No change in
   results.
+- `EwmVar` keeps its mean and squared deviations in the shared
+  `MeanSquares` part, and `Kama` caps its efficiency ratio with the
+  shared `math::at_most`. No change in results.
 
 ### Changed (breaking)
 

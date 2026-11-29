@@ -2,7 +2,7 @@ use core::marker::PhantomData;
 
 #[cfg(any(feature = "std", feature = "libm"))]
 use nexus_stats_core::Confidence;
-use nexus_stats_core::math::{MulAdd, step_mean};
+use nexus_stats_core::parts::MeanSquares;
 use nexus_stats_core::{DataError, FitError, Span, Tick};
 
 #[cfg(any(feature = "std", feature = "libm"))]
@@ -298,18 +298,15 @@ impl Gamma {
 }
 
 /// What the chi-square of the fit needs, kept as the data arrives: the
-/// running mean of each observation's rate, weighted by its exposure, and
-/// the weighted sum of squared distances from it. This is West's weighted
-/// form of Welford's algorithm, which never subtracts two large totals.
+/// mean of each observation's rate, weighted by its exposure, and the
+/// weighted sum of squared distances from it. Kept by West's weighted form
+/// of Welford's algorithm, which never subtracts two large totals.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Scatter {
     observations: u64,
     exposure: f64,
-    /// The mean of `count / exposure`, weighted by exposure: the rate from
-    /// the data alone.
-    rate: f64,
-    /// The sum of `exposure (rate_i - rate)^2`.
-    squares: f64,
+    /// The mean rate and the sum of `exposure (rate_i - rate)^2`.
+    rates: MeanSquares,
 }
 
 impl Scatter {
@@ -317,12 +314,8 @@ impl Scatter {
     fn record(&mut self, count: u64, exposure: f64) {
         self.observations += 1;
         self.exposure += exposure;
-        let step = step_mean(
-            &mut self.rate,
-            count as f64 / exposure,
-            exposure / self.exposure,
-        );
-        self.squares = (exposure * step.before).fma(step.after, self.squares);
+        self.rates
+            .record_weighted(count as f64 / exposure, exposure, exposure / self.exposure);
     }
 
     /// The sum of `(count - expected)^2 / expected` over the observations,
@@ -332,7 +325,7 @@ impl Scatter {
     /// one exposure dwarfs the rest, so the totals give the divisor.
     #[inline]
     fn chi_square(self, rate: f64) -> f64 {
-        self.squares / rate
+        self.rates.squares() / rate
     }
 }
 

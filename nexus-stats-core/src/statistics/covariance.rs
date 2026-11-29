@@ -1,5 +1,5 @@
 use crate::math::MulAdd;
-use crate::math::step_mean;
+use crate::parts::MeanSquares;
 
 /// Covariance and correlation of two streams, over everything seen so far.
 ///
@@ -28,10 +28,11 @@ use crate::math::step_mean;
 #[derive(Debug, Clone)]
 pub struct Covariance {
     count: u64,
-    mean_x: f64,
-    mean_y: f64,
-    m2_x: f64,
-    m2_y: f64,
+    /// The mean of `x` and the sum of squared distances from it.
+    x: MeanSquares,
+    /// The same for `y`.
+    y: MeanSquares,
+    /// The sum of the products of the two distances.
     co_moment: f64,
 }
 
@@ -41,10 +42,8 @@ impl Covariance {
     pub const fn new() -> Self {
         Self {
             count: 0,
-            mean_x: 0.0,
-            mean_y: 0.0,
-            m2_x: 0.0,
-            m2_y: 0.0,
+            x: MeanSquares::new(),
+            y: MeanSquares::new(),
             co_moment: 0.0,
         }
     }
@@ -70,12 +69,10 @@ impl Covariance {
         self.count += 1;
         // PERF: a reciprocal that depends only on the count, so the division
         // is off the means' dependency chains.
-        let weight = 1.0 / self.count as f64;
-        let dx = step_mean(&mut self.mean_x, x, weight);
-        let dy = step_mean(&mut self.mean_y, y, weight);
-
-        self.m2_x += dx.before * dx.after;
-        self.m2_y += dy.before * dy.after;
+        let share = 1.0 / self.count as f64;
+        let dx = self.x.record(x, share);
+        let dy = self.y.record(y, share);
+        // The one sum that needs both: `x` before its mean moved, `y` after.
         self.co_moment += dx.before * dy.after;
     }
 
@@ -125,7 +122,7 @@ impl Covariance {
             return None;
         }
 
-        Some(self.mean_x)
+        Some(self.x.mean())
     }
 
     /// Mean of Y, or `None` if empty.
@@ -135,7 +132,7 @@ impl Covariance {
             return None;
         }
 
-        Some(self.mean_y)
+        Some(self.y.mean())
     }
 
     /// Sample variance of X (N-1 denominator), or `None` if < 2 samples.
@@ -145,7 +142,7 @@ impl Covariance {
             return None;
         }
 
-        Some(self.m2_x / (self.count - 1) as f64)
+        Some(self.x.squares() / (self.count - 1) as f64)
     }
 
     /// Sample variance of Y (N-1 denominator), or `None` if < 2 samples.
@@ -155,7 +152,7 @@ impl Covariance {
             return None;
         }
 
-        Some(self.m2_y / (self.count - 1) as f64)
+        Some(self.y.squares() / (self.count - 1) as f64)
     }
 
     /// Sample covariance (a divisor of `n - 1`), or `None` with fewer than
@@ -179,12 +176,13 @@ impl Covariance {
         if self.count < 2 {
             return None;
         }
-        if self.m2_x <= 0.0 || self.m2_y <= 0.0 {
+        let (m2_x, m2_y) = (self.x.squares(), self.y.squares());
+        if m2_x <= 0.0 || m2_y <= 0.0 {
             return None;
         }
 
         // Two roots: the product of the sums can overflow or underflow.
-        let scale = crate::math::sqrt(self.m2_x) * crate::math::sqrt(self.m2_y);
+        let scale = crate::math::sqrt(m2_x) * crate::math::sqrt(m2_y);
         // Rounding can leave the quotient just outside [-1, 1].
         Some((self.co_moment / scale).clamp(-1.0, 1.0))
     }
@@ -215,18 +213,18 @@ impl Covariance {
         }
 
         let combined = self.count + other.count;
-        let dx = other.mean_x - self.mean_x;
-        let dy = other.mean_y - self.mean_y;
+        let (mean_x, mean_y) = (self.x.mean(), self.y.mean());
+        let dx = other.x.mean() - mean_x;
+        let dy = other.y.mean() - mean_y;
         let weight = self.count as f64 * other.count as f64 / combined as f64;
-
-        let new_mean_x = (dx * other.count as f64).fma(1.0 / combined as f64, self.mean_x);
-        let new_mean_y = (dy * other.count as f64).fma(1.0 / combined as f64, self.mean_y);
+        let new_mean_x = (dx * other.count as f64).fma(1.0 / combined as f64, mean_x);
+        let new_mean_y = (dy * other.count as f64).fma(1.0 / combined as f64, mean_y);
 
         self.co_moment += (dx * dy).fma(weight, other.co_moment);
-        self.m2_x += (dx * dx).fma(weight, other.m2_x);
-        self.m2_y += (dy * dy).fma(weight, other.m2_y);
-        self.mean_x = new_mean_x;
-        self.mean_y = new_mean_y;
+        let m2_x = self.x.squares() + (dx * dx).fma(weight, other.x.squares());
+        let m2_y = self.y.squares() + (dy * dy).fma(weight, other.y.squares());
+        self.x = MeanSquares::from_parts(new_mean_x, m2_x);
+        self.y = MeanSquares::from_parts(new_mean_y, m2_y);
         self.count = combined;
     }
 

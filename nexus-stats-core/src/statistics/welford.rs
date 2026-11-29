@@ -1,5 +1,5 @@
 use crate::math::MulAdd;
-use crate::math::step_mean;
+use crate::parts::MeanSquares;
 
 /// Mean, variance and standard deviation of everything seen so far.
 ///
@@ -34,8 +34,7 @@ use crate::math::step_mean;
 #[derive(Debug, Clone)]
 pub struct Welford {
     count: u64,
-    mean: f64,
-    m2: f64,
+    spread: MeanSquares,
 }
 
 impl Welford {
@@ -44,8 +43,7 @@ impl Welford {
     pub const fn new() -> Self {
         Self {
             count: 0,
-            mean: 0.0,
-            m2: 0.0,
+            spread: MeanSquares::new(),
         }
     }
 
@@ -75,7 +73,10 @@ impl Welford {
                 "count 0 cannot carry a mean or m2",
             ));
         }
-        Ok(Self { count, mean, m2 })
+        Ok(Self {
+            count,
+            spread: MeanSquares::from_parts(mean, m2),
+        })
     }
 
     /// Feeds a sample.
@@ -98,9 +99,8 @@ impl Welford {
         self.count += 1;
         // PERF: a reciprocal that depends only on the count, so the division
         // is off the mean's dependency chain.
-        let weight = 1.0 / self.count as f64;
-        let deviation = step_mean(&mut self.mean, sample, weight);
-        self.m2 += deviation.before * deviation.after;
+        let share = 1.0 / self.count as f64;
+        self.spread.record(sample, share);
     }
 
     /// Checked update. Feeds `sample`, or returns an error and leaves the
@@ -154,7 +154,7 @@ impl Welford {
             return None;
         }
 
-        Some(self.mean)
+        Some(self.spread.mean())
     }
 
     /// Sample variance (a divisor of `n - 1`), or `None` with fewer than two
@@ -179,7 +179,7 @@ impl Welford {
             return None;
         }
 
-        Some(self.m2 / (self.count - 1) as f64)
+        Some(self.spread.squares() / (self.count - 1) as f64)
     }
 
     /// Population variance (a divisor of `n`), or `None` if empty.
@@ -189,7 +189,7 @@ impl Welford {
             return None;
         }
 
-        Some(self.m2 / self.count as f64)
+        Some(self.spread.squares() / self.count as f64)
     }
 
     /// Sum of squared deviations from the running mean (the `m2` of
@@ -200,7 +200,7 @@ impl Welford {
     /// this instead of undoing that division.
     #[must_use]
     pub fn m2(&self) -> f64 {
-        self.m2
+        self.spread.squares()
     }
 
     /// Sample standard deviation, or `None` with fewer than two samples.
@@ -241,28 +241,29 @@ impl Welford {
         }
         if self.count == 0 {
             self.count = other.count;
-            self.mean = other.mean;
-            self.m2 = other.m2;
+            self.spread = other.spread;
             return;
         }
 
+        let (mean, other_mean) = (self.spread.mean(), other.spread.mean());
         let combined_count = self.count + other.count;
-        let delta = other.mean - self.mean;
+        let delta = other_mean - mean;
         let weight = other.count as f64 / combined_count as f64;
-        let new_mean = delta.fma(weight, self.mean);
+        let new_mean = delta.fma(weight, mean);
         let cross = self.count as f64 * other.count as f64 / combined_count as f64;
-        let new_m2 = delta.fma(delta * cross, self.m2 + other.m2);
+        let new_m2 = delta.fma(
+            delta * cross,
+            self.spread.squares() + other.spread.squares(),
+        );
 
         self.count = combined_count;
-        self.mean = new_mean;
-        self.m2 = new_m2;
+        self.spread = MeanSquares::from_parts(new_mean, new_m2);
     }
 
     /// Resets to empty state.
     pub fn reset(&mut self) {
         self.count = 0;
-        self.mean = 0.0;
-        self.m2 = 0.0;
+        self.spread = MeanSquares::new();
     }
 }
 
