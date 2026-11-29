@@ -321,17 +321,16 @@ impl MeanSquares {
         deviation
     }
 
-    /// Records `times` samples of one value in a single step. `share` is
-    /// their weight together over the total with them included.
+    /// Records `times` samples of one value in a single step. `kept` is
+    /// the weight held before over the total with them included.
     ///
     /// The same as recording them one at a time, to within rounding.
     #[inline]
-    pub fn record_repeated(&mut self, sample: f64, times: f64, share: f64) {
+    pub fn record_repeated(&mut self, sample: f64, times: f64, kept: f64) {
         let before = sample - self.mean;
-        // Each sits `before` from the old mean, and the old samples' weight
-        // is the `1 - share` left: `n k / (n + k)` in counts.
-        self.squares = (before * before).fma(times * (1.0 - share), self.squares);
-        self.mean = before.fma(share, self.mean);
+        // Each sits `before` from the old mean: `n k / (n + k)` in counts.
+        self.squares = (before * before).fma(times * kept, self.squares);
+        self.mean = (-before).fma(kept, sample);
     }
 
     /// The mean.
@@ -732,7 +731,7 @@ mod tests {
             together.record(sample, 1.0 / count);
             one_by_one.record(sample, 1.0 / count);
         }
-        together.record_repeated(2.5, 1_000.0, 1_000.0 / 1_003.0);
+        together.record_repeated(2.5, 1_000.0, 3.0 / 1_003.0);
         for _ in 0..1_000 {
             count += 1.0;
             one_by_one.record(2.5, 1.0 / count);
@@ -741,7 +740,7 @@ mod tests {
         assert!((together.squares() / one_by_one.squares() - 1.0).abs() < 1e-12);
         // Into nothing held, they are the whole of it.
         let mut fresh = MeanSquares::new();
-        fresh.record_repeated(3.0, 5.0, 1.0);
+        fresh.record_repeated(3.0, 5.0, 0.0);
         assert_eq!((fresh.mean(), fresh.squares()), (3.0, 0.0));
     }
 

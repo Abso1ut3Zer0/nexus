@@ -477,7 +477,8 @@ impl<T: Tick> HawkesEstimator<T> {
     #[inline]
     fn close_through(&mut self, index: u64) {
         self.closed.record(self.open.events);
-        self.closed.record_empty(index - self.open.index - 1);
+        self.closed
+            .record_empty_windows(index - self.open.index - 1);
         self.open = OpenWindow { index, events: 0 };
     }
 
@@ -595,16 +596,14 @@ impl WindowCounts {
         self.counts.record(count as f64, 1.0 / self.windows as f64);
     }
 
-    /// Records `empty` windows with no events, in one step.
+    /// Records `windows` windows with no events, in one step. None is no
+    /// change. With no window held and none to add, the mean is NaN.
     #[inline]
-    fn record_empty(&mut self, empty: u64) {
-        if empty == 0 {
-            return;
-        }
-        self.windows += empty;
-        let empty = empty as f64;
-        self.counts
-            .record_repeated(0.0, empty, empty / self.windows as f64);
+    fn record_empty_windows(&mut self, windows: u64) {
+        let (had, empty) = (self.windows as f64, windows as f64);
+        let kept = had / (had + empty);
+        self.counts.record_repeated(0.0, empty, kept);
+        self.windows += windows;
     }
 
     #[inline]
@@ -1083,13 +1082,27 @@ mod tests {
             together.record(count);
             one_by_one.record(count);
         }
-        together.record_empty(1_000);
+        together.record_empty_windows(1_000);
         for _ in 0..1_000 {
             one_by_one.record(0);
         }
         assert_eq!(together.windows, one_by_one.windows);
         assert!((together.mean() / one_by_one.mean() - 1.0).abs() < 1e-12);
         assert!((together.variance() / one_by_one.variance() - 1.0).abs() < 1e-12);
+
+        // No empty windows is no change.
+        let before = together;
+        together.record_empty_windows(0);
+        assert_eq!(together, before);
+
+        // A billion after one, where a share near 1 would lose digits.
+        let mut sparse = WindowCounts::default();
+        sparse.record(6);
+        sparse.record_empty_windows(1_000_000_000);
+        let windows = 1_000_000_001.0;
+        assert!((sparse.mean() / (6.0 / windows) - 1.0).abs() < 1e-15);
+        let squares = 36.0 * 1e9 / windows;
+        assert!((sparse.counts.squares() / squares - 1.0).abs() < 1e-15);
 
         let mut fit = fitter::<f64>(1.0, 0.0);
         fit.update(0.0);

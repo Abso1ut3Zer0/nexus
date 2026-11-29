@@ -17,8 +17,8 @@ contained.
   intervals clamp with the shared `math::at_least` and `math::at_most`,
   and `HawkesEstimator` starts its clock with `LastTime::starting_at`.
   `PoissonEstimator`'s results are unchanged. `HawkesEstimator`'s can
-  differ in the last digit after a run of empty windows, which are now
-  folded in by the shared part's own step.
+  differ in the last bit on a build with FMA, where the step for a
+  closed window is no longer fused.
 
 ### Changed (breaking)
 
