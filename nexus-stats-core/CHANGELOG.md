@@ -12,6 +12,15 @@ contained.
 
 ### Changed (breaking)
 
+- **`Percentile::update` does the arithmetic and takes an `f64`, `i64`,
+  `u64` or `i128`**, through the new sealed `Number` trait. It no
+  longer validates or returns a `Result`. A NaN or an infinity can
+  stay in a marker and spoil the estimate, so `checked_update` refuses
+  those, and a sample above `1e240` in magnitude. The estimate, `min()`
+  and `max()` are `f64` for every sample type, as in Boost's P²
+  accumulator. `PercentileBuilder` is
+  removed: `Percentile::new(p)` was already the whole of it. The
+  estimates are unchanged, bit for bit.
 - **`BucketAccumulator` is three types: `CountBucket`, `TimeBucket<T>`
   and `WeightBucket`.** Each has one method to add a value, which takes
   what its rule needs, where a call that did not match the

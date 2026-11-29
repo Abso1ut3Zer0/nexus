@@ -114,11 +114,12 @@ pub use nexus_stats_core::{
     Accuracy, Condition, Confidence, ConfigError, DataError, Direction, FitError, Probability,
 };
 
-/// Sealed numeric bounds of the generic types: [`Sample`] (`f64`, `i64`) and
-/// [`Float`] (`f64`, `f32`). Name them in your own signatures
+/// Sealed numeric bounds of the generic types: [`Sample`] (`f64`, `i64`),
+/// [`Float`] (`f64`, `f32`) and [`Number`] (`f64`, `i64`, `u64`, `i128`,
+/// read as an `f64`). Name them in your own signatures
 /// (`fn f<T: Sample>(p: &mut monitoring::PeakHold<T>)`); they cannot be
 /// implemented outside `nexus-stats-core`.
-pub use nexus_stats_core::{Float, Sample};
+pub use nexus_stats_core::{Float, Number, Sample};
 
 /// The clock of the clocked types. [`Tick`] is a point on any clock that
 /// only moves forward, with a [`Span`] between two of them. [`Timestamp`]

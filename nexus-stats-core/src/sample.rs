@@ -17,6 +17,8 @@ mod private {
     impl Sealed for f64 {}
     impl Sealed for f32 {}
     impl Sealed for i64 {}
+    impl Sealed for u64 {}
+    impl Sealed for i128 {}
 }
 
 /// A sample type for the comparison, extremum and timing monitors:
@@ -250,6 +252,46 @@ impl Sample for i64 {
     #[inline]
     fn decay(_peak: i64, (): (), sample: i64) -> i64 {
         sample
+    }
+}
+
+/// A number an estimator reads as an `f64`: `f64`, `i64`, `u64` or `i128`.
+///
+/// Sealed. It is the bound on the `update` of a type that keeps `f64`
+/// state whatever it is fed, such as `Percentile`, so that an integer
+/// needs no cast where it goes in. The conversion is the `as f64` cast:
+/// an integer above 2^53 in magnitude is rounded to the nearest `f64`.
+pub trait Number: Copy + Debug + private::Sealed + 'static {
+    /// The value as an `f64`, rounded to the nearest if it has no exact
+    /// one.
+    fn to_f64(self) -> f64;
+}
+
+impl Number for f64 {
+    #[inline]
+    fn to_f64(self) -> f64 {
+        self
+    }
+}
+
+impl Number for i64 {
+    #[inline]
+    fn to_f64(self) -> f64 {
+        self as f64
+    }
+}
+
+impl Number for u64 {
+    #[inline]
+    fn to_f64(self) -> f64 {
+        self as f64
+    }
+}
+
+impl Number for i128 {
+    #[inline]
+    fn to_f64(self) -> f64 {
+        self as f64
     }
 }
 

@@ -62,7 +62,7 @@ See [Integer vs Float](../guides/integer-vs-float.md) for the caller rules and
 | `Covariance` | `f64` | — | core (`statistics`) |
 | `CovarianceMatrix` | `f64` | `alloc` | core (`statistics`) |
 | `HarmonicMean` | `f64` | — | core (`statistics`) |
-| `Percentile` | `f64` | — | core (`statistics`) |
+| `Percentile` | `f64`, `i64`, `u64` or `i128` in (`Number`), `f64` out | — | core (`statistics`) |
 | `Lpm` | `f64` | — | trading |
 | `Cvar` | `f64` | — | trading |
 | `HitRate` | `f64` pairs (signs compared) | — | regression (`regression`) |

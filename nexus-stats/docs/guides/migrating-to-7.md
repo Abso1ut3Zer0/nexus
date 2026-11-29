@@ -1217,6 +1217,27 @@ number. `checked_update` refuses a weight that is negative, NaN, infinite,
 or more than 2^63 buckets. `ClosedBuckets::len` says how many buckets a
 value closed before they are read.
 
+### `Percentile`
+
+`update` does the arithmetic and returns nothing. It takes an `f64`,
+`i64`, `u64` or `i128`, so integer latencies need no cast. The estimate
+is an `f64` for all of them.
+
+```rust
+// Before
+let mut p99 = Percentile::builder().percentile(0.99).build()?;
+p99.update(latency_ns as f64)?;
+
+// After
+let mut p99 = Percentile::new(0.99)?;
+p99.update(latency_ns);
+```
+
+A NaN or an infinity can stay in one of the five markers and spoil the
+estimate from then on. `checked_update` refuses those, and a sample above
+`1e240` in magnitude, and leaves the type unchanged. The estimates
+themselves have not changed.
+
 ## 5. Checklist
 
 1. Replace the names in tables 1 and 2, builders included.

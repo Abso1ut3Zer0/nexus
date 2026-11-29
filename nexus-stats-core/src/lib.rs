@@ -40,6 +40,6 @@ pub use probability::Probability;
 /// The numeric types the generic monitors accept. Sealed: named as bounds,
 /// implemented only here.
 pub mod sample;
-pub use sample::{Float, Sample};
+pub use sample::{Float, Number, Sample};
 
 pub mod statistics;

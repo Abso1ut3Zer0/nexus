@@ -61,7 +61,7 @@ impl Cvar {
     #[inline]
     pub fn update(&mut self, sample: f64) -> Result<(), nexus_stats_core::DataError> {
         check_finite!(sample);
-        self.percentile.update(sample)?;
+        self.percentile.update(sample);
         self.count += 1;
 
         if self.percentile.is_primed()
@@ -199,7 +199,7 @@ mod tests {
         for i in 1..=500 {
             let v = i as f64;
             cv.update(v).unwrap();
-            p.update(v).unwrap();
+            p.update(v);
         }
         let var = cv.var().unwrap();
         let pct = p.percentile().unwrap();
