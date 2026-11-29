@@ -10,6 +10,35 @@ contained.
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- **`BucketAccumulator` is three types: `CountBucket`, `TimeBucket<T>`
+  and `WeightBucket`.** Each has one method to add a value, which takes
+  what its rule needs, where a call that did not match the
+  `BucketPolicy` used to never close a bucket. `CountBucket::update`
+  and `TimeBucket::update` return no `Result`, `close()` is
+  `take()`, and `summary()` reads the open bucket in place of
+  `current_count()`, `current_sum()` and `is_primed()`. `BucketPolicy`
+  and the builder are removed.
+  - `TimeBucket::update(time, value)` takes any `Tick`. A value at
+    `span` or more after the bucket's start closes it and is the first
+    of the next bucket. It used to be added to the bucket it closed.
+  - `WeightBucket::checked_update(weight, value)` splits a value at the
+    threshold. Each bucket holds exactly the threshold, where weight
+    past it used to be dropped, and one value can close several
+    buckets, returned as an iterator. Its `WeightBucketSummary` has a
+    `weight()` and a `mean()` by weight. There is no unchecked
+    `update`: the weight decides how many buckets close, so a bad one
+    is a loop that does not end. A weight that is negative, NaN,
+    infinite or more than 2^63 buckets is refused.
+- **`FirstDiff::update` and `SecondDiff::update` do the subtraction and
+  nothing else.** The `f64` forms no longer validate or return a
+  `Result`: `update` returns `Option<T>` for either sample type. A NaN
+  sample gives a NaN difference for itself and the one sample after it
+  (two after it for `SecondDiff`) and is then gone, so there is no
+  `checked_update`. `SecondDiff` is built from two `FirstDiff`s, with
+  the same results; it is 8 bytes larger.
+
 ### Changed (internal)
 
 - **`parts::MeanSquares`** (doc-hidden): a running mean and the sum of

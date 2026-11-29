@@ -53,28 +53,26 @@ let venue_a_illiq = venue_a_amihud.illiq();
 let venue_b_illiq = venue_b_amihud.illiq();
 ```
 
-### Build time/volume/count bars from tick data
+### Sample prices by count, time or volume
 
-**Type:** `BucketAccumulator` (nexus-stats-core)
+**Types:** `CountBucket`, `TimeBucket`, `WeightBucket` (nexus-stats-core)
 
-Accumulates observations into buckets closed by count, volume, or time.
-The bucket summary (sum, mean, count, change) feeds into downstream
-analysis.
+Each groups values into buckets and returns a summary as a bucket closes:
+at a number of values, a length of time, or a total of weight. The
+summary feeds into downstream analysis. These are not OHLCV bars: a
+summary has no high or low.
 
 ```rust
-use nexus_stats_core::statistics::{BucketAccumulator, BucketPolicy};
+use nexus_stats_core::statistics::WeightBucket;
 
-// Volume bars: close after $1M notional
-let mut bars = BucketAccumulator::builder()
-    .policy(BucketPolicy::Volume(1_000_000.0))
-    .build()
-    .unwrap();
+// Close a bucket at every $1M of notional.
+let mut buckets = WeightBucket::new(1_000_000.0)?;
 
-// On each trade:
-if let Some(bar) = bars.update_volume(price, notional_volume)? {
-    // bar.mean()   — VWAP of the bar
-    // bar.change() — price change over the bar
-    // bar.count()  — number of trades in the bar
+// On each trade. A large trade is split, and can close several buckets.
+for bucket in buckets.checked_update(notional, price)? {
+    // bucket.mean()   the price weighted by notional
+    // bucket.change() price change over the bucket
+    // bucket.count()  trades with weight in the bucket
     // Feed into LaggedPredictor, Hurst, VarianceRatio, etc.
 }
 ```
@@ -329,13 +327,10 @@ if vpin > 0.5 {
 
 ### Bucketed prediction
 
-Feed `BucketAccumulator` summaries into `LaggedPredictor` with lag=1:
+Feed `CountBucket` summaries into `LaggedPredictor` with lag=1:
 
 ```rust
-let mut bars = BucketAccumulator::builder()
-    .policy(BucketPolicy::Count(50))
-    .build()
-    .unwrap();
+let mut bars = CountBucket::new(50)?;
 
 let mut predictor = LaggedPredictor::builder()
     .lag(1)
@@ -343,7 +338,7 @@ let mut predictor = LaggedPredictor::builder()
     .build()?;
 
 // On each tick:
-if let Some(bar) = bars.update(tick_count as f64)? {
+if let Some(bar) = bars.update(tick_count as f64) {
     // Does this bar's tick count predict next bar's volume?
     predictor.update(bar.sum(), realized_volume)?;
 }
@@ -382,7 +377,7 @@ let horizon = decay.useful_horizon(0.01);  // predictive horizon
 |----------|------|-------|
 | Market impact | `KyleLambda` | regression |
 | Illiquidity | `Amihud` | core |
-| Bar construction | `BucketAccumulator` | core |
+| Buckets by count, time or weight | `CountBucket`, `TimeBucket`, `WeightBucket` | core |
 | Signal decay curve | `SignalDecayCurve` | regression |
 | Lagged prediction / markout | `LaggedPredictor` | regression |
 | Mean-reversion speed | `HalfLife` | core |
