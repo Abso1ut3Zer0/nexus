@@ -20,9 +20,13 @@ contained.
   `take()`, and `summary()` reads the open bucket in place of
   `current_count()`, `current_sum()` and `is_primed()`. `BucketPolicy`
   and the builder are removed.
-  - `TimeBucket::update(time, value)` takes any `Tick`. A value at
-    `span` or more after the bucket's start closes it and is the first
-    of the next bucket. It used to be added to the bucket it closed.
+  - `TimeBucket::new(span, origin)` puts its buckets on a grid from
+    the origin, where each used to start at its first value, and
+    `update(time, value)` takes any `Timestamp`. A value in a later
+    bucket closes the open one and is the first of its own. It used to
+    be added to the bucket it closed. The boundaries are exact, in
+    whole nanoseconds. A value whose time is before the last one
+    taken is ignored, and `checked_update` reports it.
   - `WeightBucket::checked_update(weight, value)` splits a value at the
     threshold. Each bucket holds exactly the threshold, where weight
     past it used to be dropped, and one value can close several

@@ -72,7 +72,7 @@ let mut buckets = WeightBucket::new(1_000_000.0)?;
 for bucket in buckets.checked_update(notional, price)? {
     // bucket.mean()   the price weighted by notional
     // bucket.change() price change over the bucket
-    // bucket.count()  trades with weight in the bucket
+    // bucket.count()  trades in the bucket
     // Feed into LaggedPredictor, Hurst, VarianceRatio, etc.
 }
 ```

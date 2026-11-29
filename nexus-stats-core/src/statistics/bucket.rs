@@ -1,7 +1,9 @@
 //! Buckets: runs of samples, each summarized as it closes.
 
 use crate::math::{MulAdd, positive_finite};
-use crate::{ConfigError, DataError, Span, Tick};
+use crate::parts::LastTime;
+use crate::{ConfigError, DataError, Timestamp};
+use core::time::Duration;
 
 /// What a closed [`CountBucket`] or [`TimeBucket`] held.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -164,12 +166,20 @@ impl CountBucket {
     }
 }
 
-/// Closes a bucket once `span` has passed since its first value.
+/// Closes a bucket at every `span` of time, counted from an origin.
 ///
-/// A bucket starts at the time of its first value. A value at `span` or
-/// more after that closes the bucket and is the first of the next one. It
-/// is not in the bucket it closes. A stretch with no values has no
+/// Bucket `k` covers the times from `origin + k * span` up to, and not
+/// including, `origin + (k + 1) * span`. A value in a later bucket closes
+/// the open one and starts its own. A stretch with no values has no
 /// buckets.
+///
+/// Time only moves forward. [`update`](Self::update) ignores a value whose
+/// time is before the last it took, and
+/// [`checked_update`](Self::checked_update) reports it.
+///
+/// The boundaries are exact: whole nanoseconds divided by whole
+/// nanoseconds. Take the origin from wherever the grid should start, such
+/// as 0 for minutes on the clock with epoch time, or the time now.
 ///
 /// # Examples
 ///
@@ -177,54 +187,79 @@ impl CountBucket {
 /// use core::time::Duration;
 /// use nexus_stats_core::statistics::TimeBucket;
 ///
-/// // Time in nanoseconds.
-/// let mut buckets = TimeBucket::<i64>::new(Duration::from_nanos(100)).unwrap();
-/// assert!(buckets.update(1_000, 10.0).is_none());
-/// assert!(buckets.update(1_060, 14.0).is_none());
-/// // 100 after the first: closes that bucket and starts the next.
+/// // Time in nanoseconds, in buckets of 100 from 0.
+/// let mut buckets = TimeBucket::new(Duration::from_nanos(100), 0_i64).unwrap();
+/// assert!(buckets.update(1_020, 10.0).is_none());
+/// assert!(buckets.update(1_099, 14.0).is_none());
+/// // 1_100 is in the next bucket: it closes this one and starts that.
 /// let bucket = buckets.update(1_100, 50.0).unwrap();
 /// assert_eq!((bucket.count(), bucket.mean()), (2, 12.0));
 /// assert_eq!(buckets.summary().unwrap().first(), 50.0);
 /// ```
 #[derive(Debug, Clone)]
-pub struct TimeBucket<T: Tick> {
-    span: T::Span,
-    /// When the open bucket started, if it has a value.
-    start: Option<T>,
+pub struct TimeBucket<T: Timestamp> {
+    span: Duration,
+    origin: T,
+    last: LastTime<T>,
+    /// Which bucket is open. Means nothing while it has no value.
+    index: u128,
     open: BucketSummary,
 }
 
-impl<T: Tick> TimeBucket<T> {
-    /// A bucket `span` long.
+impl<T: Timestamp> TimeBucket<T> {
+    /// Buckets `span` long, the first starting at `origin`.
     ///
     /// # Errors
     ///
-    /// `ConfigError::Invalid` unless `span` is more than zero.
+    /// `ConfigError::Invalid` if `span` is zero.
     #[inline]
-    pub fn new(span: T::Span) -> Result<Self, ConfigError> {
-        let positive = span.as_f64() > 0.0;
-        if !positive {
+    pub fn new(span: Duration, origin: T) -> Result<Self, ConfigError> {
+        if span.is_zero() {
             return Err(ConfigError::Invalid("TimeBucket span must be positive"));
         }
         Ok(Self {
             span,
-            start: None,
+            origin,
+            last: LastTime::new(),
+            index: 0,
             open: BucketSummary::EMPTY,
         })
     }
 
-    /// Adds a value at `time`. Returns the bucket before it if `time` is
-    /// past that bucket's end.
+    /// Adds a value at `time`. Returns the open bucket if `time` is in a
+    /// later one.
     ///
-    /// A time before the bucket's start is in the bucket.
+    /// A value whose time is before the last one taken is ignored. A time
+    /// before the origin is in the first bucket.
     #[inline]
     pub fn update(&mut self, time: T, value: f64) -> Option<BucketSummary> {
-        let closed = self.close_if_past(time);
-        if self.start.is_none() {
-            self.start = Some(time);
+        if self.last.would_go_back(time) {
+            return None;
+        }
+        self.last.set(time);
+        let index = self.bucket_of(time);
+        let closed = self.close_before(index);
+        if self.open.count == 0 {
+            self.index = index;
         }
         self.open.record(value);
         closed
+    }
+
+    /// [`update`](Self::update), reporting a value it would ignore.
+    ///
+    /// # Errors
+    ///
+    /// `DataError::NonMonotonicTime` if `time` is before the last one
+    /// taken. The type is unchanged.
+    #[inline]
+    pub fn checked_update(
+        &mut self,
+        time: T,
+        value: f64,
+    ) -> Result<Option<BucketSummary>, DataError> {
+        self.last.check(time)?;
+        Ok(self.update(time, value))
     }
 
     /// The open bucket so far, or `None` if it has no value yet.
@@ -235,34 +270,48 @@ impl<T: Tick> TimeBucket<T> {
     }
 
     /// Closes the open bucket early and returns it, or `None` if it has no
-    /// value yet. The next value starts a bucket at its own time.
+    /// value yet. The grid does not move: a later value in the same span
+    /// of time starts a second bucket for it.
     #[inline]
     pub fn take(&mut self) -> Option<BucketSummary> {
-        self.start = None;
         self.open.take()
     }
 
     /// How long a bucket is.
     #[inline]
     #[must_use]
-    pub fn span(&self) -> T::Span {
+    pub fn span(&self) -> Duration {
         self.span
     }
 
-    /// Empties the open bucket.
+    /// Where the first bucket starts.
     #[inline]
-    pub fn reset(&mut self) {
-        let _ = self.take();
+    #[must_use]
+    pub fn origin(&self) -> T {
+        self.origin
     }
 
-    /// Closes the open bucket if `time` is `span` or more after its start.
+    /// Empties the open bucket and forgets the last time taken. The
+    /// origin stays.
     #[inline]
-    fn close_if_past(&mut self, time: T) -> Option<BucketSummary> {
-        let start = self.start?;
-        if time.since(start) < self.span {
+    pub fn reset(&mut self) {
+        self.open = BucketSummary::EMPTY;
+        self.last.reset();
+    }
+
+    /// Which bucket `time` is in, counted from 0 at the origin.
+    #[inline]
+    fn bucket_of(&self, time: T) -> u128 {
+        time.since(self.origin).as_nanos() / self.span.as_nanos()
+    }
+
+    /// Closes the open bucket if `index` is a later one.
+    #[inline]
+    fn close_before(&mut self, index: u128) -> Option<BucketSummary> {
+        if index <= self.index {
             return None;
         }
-        self.take()
+        self.open.take()
     }
 }
 
@@ -298,14 +347,17 @@ impl WeightBucketSummary {
 
     /// The mean of the values, each by its weight in this bucket. NaN if
     /// the weight is zero.
+    ///
+    /// Computed from the sum of each value times its weight, so it is
+    /// infinite if that sum passes `f64::MAX`.
     #[inline]
     #[must_use]
     pub fn mean(&self) -> f64 {
         self.weighted_sum / self.weight
     }
 
-    /// How many values have weight in this bucket. A value split between
-    /// buckets counts in each.
+    /// How many values are in this bucket, those of no weight included.
+    /// A value split between buckets counts in each.
     #[inline]
     #[must_use]
     pub fn count(&self) -> u64 {
@@ -376,10 +428,16 @@ impl WeightBucketSummary {
 
 /// Closes a bucket at every `threshold` of weight.
 ///
-/// Each bucket holds exactly the threshold. A value whose weight runs past
-/// the end of the open bucket is split: the bucket takes what it has room
-/// for and the rest goes on to the next, so one value can close several
-/// buckets. [`checked_update`](Self::checked_update) returns them in order.
+/// A value whose weight runs past the end of the open bucket is split: the
+/// bucket takes what it has room for and the rest goes on to the next, so
+/// each closed bucket has the threshold as its weight and one value can
+/// close several. [`checked_update`](Self::checked_update) returns them in
+/// order.
+///
+/// The weights are summed in an `f64`, which holds about 16 digits. A
+/// weight less than about 1e-16 of the threshold adds nothing, and a
+/// bucket fed only such weights does not close. A weight more than about
+/// 1e16 of the threshold can close one bucket more or less than it should.
 ///
 /// # Examples
 ///
@@ -437,19 +495,19 @@ impl WeightBucket {
     ///
     /// The type is unchanged.
     ///
-    /// - `DataError::NotANumber`, `Infinite` or `Negative` for such a
-    ///   weight.
+    /// - `DataError::Negative` for a weight below zero, of any size.
+    /// - `DataError::NotANumber` or `Infinite` for such a weight.
     /// - `DataError::OutOfRange` for a weight of more than 2^63 buckets.
     ///   A smaller weight can still close a great many:
     ///   [`ClosedBuckets::len`] says how many before they are read.
     #[inline]
     pub fn checked_update(&mut self, weight: f64, value: f64) -> Result<ClosedBuckets, DataError> {
-        // Capped, so that an infinite weight is over it at any threshold.
-        let most = (self.threshold * MOST_BUCKETS).min(f64::MAX);
-        crate::math::check_input(weight, most)?;
         if weight < 0.0 {
             return Err(DataError::Negative);
         }
+        // Capped, so that an infinite weight is over it at any threshold.
+        let most = (self.threshold * MOST_BUCKETS).min(f64::MAX);
+        crate::math::check_input(weight, most)?;
         if self.open.weight + weight < self.threshold {
             self.open.record(weight, value);
             return Ok(ClosedBuckets::none());
@@ -574,7 +632,6 @@ impl Iterator for ClosedBuckets {
 #[allow(clippy::float_cmp, clippy::suboptimal_flops)]
 mod tests {
     use super::*;
-    use core::time::Duration;
 
     // ---- CountBucket ----
 
@@ -645,14 +702,15 @@ mod tests {
 
     // ---- TimeBucket ----
 
-    fn time_buckets(span: u64) -> TimeBucket<i64> {
-        TimeBucket::new(Duration::from_nanos(span)).unwrap()
+    /// Buckets of 100 nanoseconds from 0.
+    fn time_buckets() -> TimeBucket<i64> {
+        TimeBucket::new(Duration::from_nanos(100), 0).unwrap()
     }
 
-    /// The value that arrives past the end is the next bucket's first.
+    /// The value in the next bucket is not in the one it closes.
     #[test]
-    fn a_late_value_closes_the_bucket_and_is_not_in_it() {
-        let mut buckets = time_buckets(100);
+    fn a_later_value_closes_the_bucket_and_is_not_in_it() {
+        let mut buckets = time_buckets();
         assert_eq!(buckets.update(1_000, 1.0), None);
         assert_eq!(buckets.update(1_099, 2.0), None);
         let bucket = buckets.update(1_100, 50.0).unwrap();
@@ -662,57 +720,130 @@ mod tests {
         assert_eq!((open.count(), open.first()), (1, 50.0));
     }
 
-    /// The next bucket is timed from the value that started it.
+    /// The boundaries come from the origin, not from where a value fell.
     #[test]
-    fn a_bucket_starts_at_its_first_value() {
-        let mut buckets = time_buckets(100);
-        let _ = buckets.update(0, 1.0);
-        // Starts a bucket at 250, which runs to 350.
-        assert!(buckets.update(250, 2.0).is_some());
-        assert_eq!(buckets.update(349, 3.0), None);
-        let bucket = buckets.update(350, 4.0).unwrap();
-        assert_eq!((bucket.count(), bucket.sum()), (2, 5.0));
+    fn buckets_sit_on_the_grid_from_the_origin() {
+        let mut buckets = time_buckets();
+        // Late in [200, 300), then early in [300, 400): 20 apart.
+        assert_eq!(buckets.update(290, 1.0), None);
+        assert_eq!(buckets.update(310, 2.0).unwrap().count(), 1);
+        // Still [300, 400), though 89 after the value that started it.
+        assert_eq!(buckets.update(399, 3.0), None);
+        assert_eq!(buckets.update(400, 4.0).unwrap().count(), 2);
+
+        // From an origin of 50 the same times fall differently.
+        let mut shifted = TimeBucket::new(Duration::from_nanos(100), 50_i64).unwrap();
+        assert_eq!(shifted.update(290, 1.0), None);
+        assert_eq!(shifted.update(310, 2.0), None);
+        assert_eq!(shifted.update(349, 3.0), None);
+        assert_eq!(shifted.update(350, 4.0).unwrap().count(), 3);
+        assert_eq!(shifted.origin(), 50);
+    }
+
+    /// 300 ms into 100 ms buckets is bucket 3 exactly, where a division
+    /// in floating-point seconds gives 2.9999999999999996.
+    #[test]
+    fn a_time_on_a_boundary_is_in_the_bucket_it_starts() {
+        let mut buckets = TimeBucket::new(Duration::from_millis(100), 0_i64).unwrap();
+        let _ = buckets.update(299_999_999, 1.0);
+        assert!(buckets.update(300_000_000, 2.0).is_some());
+
+        // The same far from the origin: the epoch in nanoseconds.
+        let day = 1_700_000_000_000_000_000_i64;
+        let mut buckets = TimeBucket::new(Duration::from_secs(60), 0_i64).unwrap();
+        // 1.7e9 seconds is 20 seconds into its minute, so 40 are left.
+        assert_eq!(buckets.update(day, 1.0), None);
+        assert_eq!(buckets.update(day + 39_999_999_999, 2.0), None);
+        assert!(buckets.update(day + 40_000_000_000, 3.0).is_some());
     }
 
     /// One value a long way on closes one bucket, not one for each span.
     #[test]
     fn a_quiet_stretch_has_no_buckets() {
-        let mut buckets = time_buckets(100);
+        let mut buckets = time_buckets();
         let _ = buckets.update(0, 1.0);
         assert_eq!(buckets.update(10_000, 2.0).unwrap().count(), 1);
         assert_eq!(buckets.update(10_050, 3.0), None);
     }
 
+    /// A value from before the last one is not counted in any bucket.
     #[test]
-    fn a_time_before_the_start_is_in_the_bucket() {
-        let mut buckets = time_buckets(100);
-        let _ = buckets.update(1_000, 1.0);
-        assert_eq!(buckets.update(900, 2.0), None);
-        assert_eq!(buckets.summary().unwrap().count(), 2);
+    fn a_time_that_goes_back_is_ignored_and_reported() {
+        let mut buckets = time_buckets();
+        let _ = buckets.update(1_050, 1.0);
+        let before = buckets.summary();
+        // An earlier bucket, and earlier in the open one.
+        for time in [900, 1_049] {
+            assert_eq!(buckets.update(time, 9.0), None);
+            assert_eq!(
+                buckets.checked_update(time, 9.0),
+                Err(DataError::NonMonotonicTime)
+            );
+            assert_eq!(buckets.summary(), before);
+        }
+        // The same time again is not going back.
+        assert_eq!(buckets.checked_update(1_050, 2.0), Ok(None));
+        let bucket = buckets.checked_update(1_100, 3.0).unwrap().unwrap();
+        assert_eq!((bucket.count(), bucket.sum()), (2, 3.0));
     }
 
-    /// After an early close the next value starts the clock again.
+    /// The last time outlasts an early close.
     #[test]
-    fn take_restarts_the_time_bucket() {
-        let mut buckets = time_buckets(100);
+    fn a_time_before_an_early_close_is_still_ignored() {
+        let mut buckets = time_buckets();
+        let _ = buckets.update(950, 1.0);
+        let _ = buckets.take();
+        assert_eq!(buckets.update(120, 2.0), None);
+        assert_eq!(buckets.summary(), None);
+    }
+
+    #[test]
+    fn a_time_before_the_origin_is_in_the_first_bucket() {
+        let mut buckets = time_buckets();
+        assert_eq!(buckets.update(-500, 1.0), None);
+        assert_eq!(buckets.update(50, 2.0), None);
+        assert_eq!(buckets.update(150, 3.0).unwrap().count(), 2);
+    }
+
+    /// An early close leaves the grid where it was.
+    #[test]
+    fn take_closes_early_and_keeps_the_grid() {
+        let mut buckets = time_buckets();
         assert_eq!(buckets.take(), None);
-        let _ = buckets.update(0, 1.0);
+        let _ = buckets.update(510, 1.0);
         assert_eq!(buckets.take().unwrap().count(), 1);
-        // 500 would have closed a bucket started at 0.
-        assert_eq!(buckets.update(500, 2.0), None);
-        assert_eq!(buckets.update(599, 3.0), None);
-        assert!(buckets.update(600, 4.0).is_some());
+        // The rest of [500, 600) is a second bucket for it.
+        assert_eq!(buckets.update(590, 2.0), None);
+        assert_eq!(buckets.update(600, 3.0).unwrap().sum(), 2.0);
 
         buckets.reset();
         assert_eq!(buckets.summary(), None);
-        assert_eq!(buckets.update(9_000, 1.0), None);
+        // After a reset an earlier bucket can open.
+        assert_eq!(buckets.update(100, 1.0), None);
+        assert!(buckets.update(200, 1.0).is_some());
     }
 
     #[test]
     fn a_time_bucket_needs_a_span() {
-        assert!(TimeBucket::<i64>::new(Duration::ZERO).is_err());
+        assert!(TimeBucket::new(Duration::ZERO, 0_i64).is_err());
         let span = Duration::from_millis(5);
-        assert_eq!(TimeBucket::<i64>::new(span).unwrap().span(), span);
+        assert_eq!(TimeBucket::new(span, 0_i64).unwrap().span(), span);
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn a_time_bucket_takes_an_instant() {
+        let origin = std::time::Instant::now();
+        let mut buckets = TimeBucket::new(Duration::from_secs(1), origin).unwrap();
+        assert_eq!(
+            buckets.update(origin + Duration::from_millis(999), 1.0),
+            None
+        );
+        assert!(
+            buckets
+                .update(origin + Duration::from_secs(1), 2.0)
+                .is_some()
+        );
     }
 
     // ---- WeightBucket ----
@@ -850,6 +981,8 @@ mod tests {
             (f64::NAN, DataError::NotANumber),
             (f64::INFINITY, DataError::Infinite),
             (-1.0, DataError::Negative),
+            (-1e300, DataError::Negative),
+            (f64::NEG_INFINITY, DataError::Negative),
             // More than 2^63 buckets of 100.
             (1e21, DataError::OutOfRange),
             (1e300, DataError::OutOfRange),

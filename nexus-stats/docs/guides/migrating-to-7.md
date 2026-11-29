@@ -1177,7 +1177,7 @@ Before, a call that did not match the policy never closed a bucket.
 | Before | After |
 |---|---|
 | `BucketPolicy::Count(n)` with `update(value)` | `CountBucket::new(n)` with `update(value)` |
-| `BucketPolicy::Ticks(n)` with `update_at(value, time)` | `TimeBucket::<T>::new(span)` with `update(time, value)` |
+| `BucketPolicy::Ticks(n)` with `update_at(value, time)` | `TimeBucket::new(span, origin)` with `update(time, value)` |
 | `BucketPolicy::Volume(v)` with `update_volume(value, volume)` | `WeightBucket::new(v)` with `checked_update(weight, value)` |
 | `close()` | `take()` |
 | `current_count()`, `current_sum()`, `is_primed()` | `summary()`, an `Option` of the open bucket |
@@ -1185,10 +1185,17 @@ Before, a call that did not match the policy never closed a bucket.
 `CountBucket::update` and `TimeBucket::update` do the arithmetic and
 return no `Result`. Three things behave differently:
 
-- **`TimeBucket`: a late value is not in the bucket it closes.** A value
-  at `span` or more after the bucket's start closes that bucket and is the
-  first of the next. It used to be added to the closing bucket. Time is
-  any `Tick`, where it was a raw `u64`.
+- **`TimeBucket`: buckets sit on a grid, and a late value is not in the
+  bucket it closes.** `new` takes an origin, and bucket `k` runs from
+  `origin + k * span`. Each bucket used to start at its first value, so
+  the boundaries depended on when values arrived. A value in a later
+  bucket closes the open one and is the first of its own, where it used
+  to be added to the bucket it closed. Time is any `Timestamp`
+  (nanoseconds as `i64` or `i128`, an `Instant`, or one of the named
+  units) and the span a `Duration`, where they were raw `u64`s. A value
+  whose time is before the last one taken is ignored, as every clocked
+  type does, and `checked_update` reports it. It used to be added to
+  the open bucket.
 - **`WeightBucket`: a value is split at the threshold.** Each bucket holds
   exactly the threshold. Weight past it used to be dropped; now it goes on
   to the next bucket, and one value can close several. `checked_update`
@@ -1220,4 +1227,4 @@ value closed before they are read.
    `PageHinkley` verdicts are `Option<bool>`, `Debounce::count()` is
    `consecutive()`, `Exp3::select` needs a `&mut` bandit, `TopK::top()`
    returns an iterator instead of filling a buffer, and the method renames in
-   the section 1 tables (`intercept`, `count`, `interval`, `update_at`).
+   the section 1 tables (`intercept`, `count`, `interval`).
