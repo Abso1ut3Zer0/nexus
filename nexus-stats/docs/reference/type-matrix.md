@@ -66,7 +66,8 @@ See [Integer vs Float](../guides/integer-vs-float.md) for the caller rules and
 | `Lpm` | `f64` | — | trading |
 | `Cvar` | `f64` | — | trading |
 | `HitRate` | `f64` pairs (signs compared) | — | regression (`regression`) |
-| `BucketAccumulator` (→ `BucketSummary`) | `f64` | — | core (`statistics`) |
+| `CountBucket`, `TimeBucket<T>` (→ `BucketSummary`) | `f64`; `T: Timestamp` | — | core (`statistics`) |
+| `WeightBucket` (→ `WeightBucketSummary`) | `f64` | — | core (`statistics`) |
 | `Amihud` | `f64` | — | trading |
 | `BipowerVariation` (→ `JumpDecomposition`) | `f64` | `std\|libm` | trading |
 | `RollSpread` (→ `RollEstimate`) | `f64` | `std\|libm` | trading |

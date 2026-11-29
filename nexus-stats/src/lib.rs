@@ -72,7 +72,7 @@
 //!
 //! | Module | Contents |
 //! |--------|----------|
-//! | [`statistics`] | Welford, Moments, Covariance, HarmonicMean, Percentile, BucketAccumulator, FirstDiff, SecondDiff, CovarianceMatrix *(alloc)* |
+//! | [`statistics`] | Welford, Moments, Covariance, HarmonicMean, Percentile, CountBucket, TimeBucket, WeightBucket, FirstDiff, SecondDiff, CovarianceMatrix *(alloc)* |
 //! | `storage` *(alloc)* | Ring, the fixed-capacity ring the windowed types share |
 //!
 //! ## Behind a feature (all on by default)

@@ -26,7 +26,7 @@ without latency jitter.
 
 **Not yet migrated.** These types have not been moved to these guarantees. Most still validate in `update` and return a `Result`. The list shrinks with each release of the 7.0 series.
 
-- `statistics`: `BucketAccumulator`, `CovarianceMatrix`, `FirstDiff`, `Percentile`, `SecondDiff`
+- `statistics`: `CovarianceMatrix`, `Percentile`
 - `normalization`: `MinMaxNorm`, `QuantileNorm`
 - `trading`: `Cvar`, `KyleLambda`
 - `control`, `frequency`: every type
@@ -235,8 +235,7 @@ The clocked types take the caller's clock. `Liveness`, `EventRate`, `CoDel`,
 | `f64` | a running quantity such as volume (a `Tick`, not a `Timestamp`) |
 
 `Tick` and `Timestamp` are open, so your own time or volume type works too.
-`DecayAccum` and `BucketAccumulator` have not moved yet and take `u64`
-ticks. The full table is [`docs/reference/type-matrix.md`](docs/reference/type-matrix.md);
+`DecayAccum` has not moved yet and takes `u64` ticks. The full table is [`docs/reference/type-matrix.md`](docs/reference/type-matrix.md);
 upgrading from 6.x: [`docs/guides/migrating-to-7.md`](docs/guides/migrating-to-7.md).
 
 ## Common API Patterns
@@ -318,7 +317,7 @@ See [`docs/use-cases/trading.md`](docs/use-cases/trading.md) for full guide with
 |----------|------|-------|
 | Market impact | `KyleLambda` | trading |
 | Illiquidity | `Amihud` | trading |
-| Bar construction | `BucketAccumulator` | core |
+| Buckets by count, time or weight | `CountBucket`, `TimeBucket`, `WeightBucket` | core |
 | Signal decay curve | `SignalDecayCurve` | regression |
 | Lagged prediction / markout | `LaggedPredictor` | regression |
 | Mean-reversion speed | `HalfLife` | detection (`signal`) |

@@ -52,8 +52,7 @@ information. Builders follow their type: `EmaF64Builder` → `EmaBuilder`,
 | `OnlineCovarianceF64` | `CovarianceMatrix` |
 | `WallClock` | `MonotonicClock`, now deprecated; pass an `Instant` or an integer time (see the time section) |
 | `CoDelBuilder::window(n)` | `interval(n)` |
-| `BucketPolicy::WallTimeNanos(n)` | `BucketPolicy::Ticks(n)` |
-| `BucketAccumulator::update_at_raw(v, t)` | `update_at(v, t)` |
+| `BucketAccumulator` | `CountBucket`, `TimeBucket`, `WeightBucket` (see the section below) |
 | `PercentileF64` | `Percentile` |
 | `RollSpreadF64` | `RollSpread` |
 | `TwoScaleRvF64` | `TwoScaleRv` |
@@ -822,8 +821,8 @@ liveness.update(Instant::now());        // a Liveness<Instant>
 
 A raw `u64` is no longer a time. It is a plain count, a `Tick` for a model
 such as `HawkesModel`, and a type bound by `Timestamp` will not accept
-it. (`DecayAccum` and `BucketAccumulator` have not moved yet and still
-take `u64` ticks in the old sense.)
+it. (`DecayAccum` has not moved yet and still takes `u64` ticks in the old
+sense.)
 
 Two things to expect at compile time:
 
@@ -1151,6 +1150,73 @@ let latest = kama.reading();                      // the same, without an update
 On both, `update` returns no `Result`. `checked_update` refuses NaN and
 infinity.
 
+### `FirstDiff` and `SecondDiff`
+
+`update` does the subtraction and returns `Option<T>` for either sample
+type. The `f64` forms no longer validate or return a `Result`.
+
+```rust
+// Before
+let change = diff.update(price)?;          // Result<Option<f64>, DataError>
+
+// After
+let change = diff.update(price);           // Option<f64>
+```
+
+A NaN sample gives a NaN difference for itself and the next sample (the
+next two for `SecondDiff`), and nothing is left of it after that. There
+is no `checked_update`, since no input damages the type. To keep a NaN
+out, test the sample before the call.
+
+### `CountBucket`, `TimeBucket` and `WeightBucket`
+
+`BucketAccumulator` and `BucketPolicy` are gone. Each rule for closing a
+bucket is its own type, with one method that takes what that rule needs.
+Before, a call that did not match the policy never closed a bucket.
+
+| Before | After |
+|---|---|
+| `BucketPolicy::Count(n)` with `update(value)` | `CountBucket::new(n)` with `update(value)` |
+| `BucketPolicy::Ticks(n)` with `update_at(value, time)` | `TimeBucket::new(span, origin)` with `update(time, value)` |
+| `BucketPolicy::Volume(v)` with `update_volume(value, volume)` | `WeightBucket::new(v)` with `checked_update(weight, value)` |
+| `close()` | `take()` |
+| `current_count()`, `current_sum()`, `is_primed()` | `summary()`, an `Option` of the open bucket |
+
+`CountBucket::update` and `TimeBucket::update` do the arithmetic and
+return no `Result`. Three things behave differently:
+
+- **`TimeBucket`: buckets sit on a grid, and a late value is not in the
+  bucket it closes.** `new` takes an origin, and bucket `k` runs from
+  `origin + k * span`. Each bucket used to start at its first value, so
+  the boundaries depended on when values arrived. A value in a later
+  bucket closes the open one and is the first of its own, where it used
+  to be added to the bucket it closed. Time is any `Timestamp`
+  (nanoseconds as `i64` or `i128`, an `Instant`, or one of the named
+  units) and the span a `Duration`, where they were raw `u64`s. A value
+  whose time is before the last one taken is ignored, as every clocked
+  type does, and `checked_update` reports it. It used to be added to
+  the open bucket.
+- **`WeightBucket`: a value is split at the threshold.** Each bucket holds
+  exactly the threshold. Weight past it used to be dropped; now it goes on
+  to the next bucket, and one value can close several. `checked_update`
+  returns them as an iterator.
+- **`WeightBucket`: the summary is weighted.** `WeightBucketSummary::mean`
+  is the mean by weight and there is a `weight()`. It has no `sum()`.
+
+```rust
+// Before
+if let Some(bucket) = buckets.update_volume(price, volume)? { /* ... */ }
+
+// After
+for bucket in buckets.checked_update(volume, price)? { /* ... */ }
+```
+
+`WeightBucket` has no unchecked `update`. Its weight decides how many
+buckets close, so a bad one is a loop that does not end, not a wrong
+number. `checked_update` refuses a weight that is negative, NaN, infinite,
+or more than 2^63 buckets. `ClosedBuckets::len` says how many buckets a
+value closed before they are read.
+
 ## 5. Checklist
 
 1. Replace the names in tables 1 and 2, builders included.
@@ -1161,4 +1227,4 @@ infinity.
    `PageHinkley` verdicts are `Option<bool>`, `Debounce::count()` is
    `consecutive()`, `Exp3::select` needs a `&mut` bandit, `TopK::top()`
    returns an iterator instead of filling a buffer, and the method renames in
-   the section 1 tables (`intercept`, `count`, `interval`, `update_at`).
+   the section 1 tables (`intercept`, `count`, `interval`).

@@ -22,10 +22,11 @@
 //! - [`FirstDiff`] and [`SecondDiff`]: the change between samples, and the
 //!   change in that.
 //!
-//! ## Bars
+//! ## Buckets
 //!
-//! - [`BucketAccumulator`]: open, high, low, close and volume-weighted
-//!   price over a bucket.
+//! - [`CountBucket`], [`TimeBucket`] and [`WeightBucket`]: runs of
+//!   samples, each summarized as it closes. A bucket closes at a number
+//!   of samples, a length of time, or a total of weight.
 //!
 //! A mean and variance that follow recent samples (`EwmVar`) are in the
 //! smoothing crate, measures of whether a series trends or reverts in the
