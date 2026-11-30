@@ -1051,9 +1051,10 @@ mod tests {
         assert_eq!(live.reset_with_seed(&edge), Ok(()));
     }
 
-    /// With a decay so fast that every sample but the last has no weight,
-    /// there is never more than one sample's worth: no unbiased estimate,
-    /// as in pandas, and a finite population one.
+    /// With a decay so fast that the weight of every sample but the last
+    /// is lost to rounding, the weights never amount to more than one
+    /// sample: there is no unbiased estimate, and the population one is
+    /// zeros.
     #[test]
     fn a_weight_of_all_but_one_never_has_an_unbiased_estimate() {
         let alpha = 1.0 - f64::EPSILON / 2.0;

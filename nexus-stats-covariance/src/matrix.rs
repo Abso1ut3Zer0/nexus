@@ -73,8 +73,8 @@ pub struct CovarianceMatrix {
 }
 
 impl CovarianceMatrix {
-    /// A matrix of zeros, to be filled: by [`copy_from`](Self::copy_from),
-    /// or as the target of an estimator's snapshot.
+    /// A matrix of zeros, to be filled by [`copy_from`](Self::copy_from):
+    /// one to hold still while an estimator's own moves on.
     ///
     /// # Errors
     ///
@@ -437,9 +437,11 @@ fn symmetric(upper: f64, lower: f64, variances: (f64, f64)) -> bool {
     if gap <= tolerance * upper.abs().max(lower.abs()) {
         return true;
     }
-    // gap^2 <= tolerance^2 * s_ii * s_jj, as two quotients.
+    // gap^2 <= tolerance^2 * s_ii * s_jj, as two quotients. One that
+    // overflows, or a variance of zero, settles nothing.
     let apart = gap / tolerance;
-    apart / variances.0 <= variances.1 / apart
+    let (needed, allowed) = (apart / variances.0, variances.1 / apart);
+    needed.is_finite() && allowed > 0.0 && needed <= allowed
 }
 
 /// `dim * dim`, if it is a length.
@@ -584,11 +586,19 @@ mod tests {
         // Rounding at the size of large variances, around a zero.
         let rounded = CovarianceMatrix::from_rows(&[[1e200, 1e184], [-1e184, 1e200]]);
         assert!(rounded.is_ok());
+
+        // A quotient that underflows beside a variance of zero, or two
+        // that overflow, do not pass for agreement.
+        let beside_zero = CovarianceMatrix::from_rows(&[[1e300, 1e-39], [0.0, 0.0]]);
+        assert!(beside_zero.is_err());
+        let far_apart = CovarianceMatrix::from_rows(&[[5e-324, 8.9e-19], [0.0, 5e306]]);
+        assert!(far_apart.is_err());
     }
 
-    /// A size that cannot be allocated is refused, not attempted.
+    /// A size whose square is not a length, or is not the number of
+    /// entries given, is refused before anything is allocated.
     #[test]
-    fn an_impossible_size_is_refused_before_allocating() {
+    fn a_size_that_does_not_fit_the_entries_is_refused() {
         assert!(CovarianceMatrix::zeros(usize::MAX).is_err());
         assert!(CovarianceMatrix::from_slice(usize::MAX, &[1.0]).is_err());
         assert!(CovarianceMatrix::from_slice(1 << 40, &[]).is_err());

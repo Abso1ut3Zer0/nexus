@@ -19,7 +19,8 @@ contained.
   gone from core: the estimator is `covariance::EwmCovariance`, and
   `covariance::CovarianceMatrix` is the matrix it keeps and lends, as a
   value. The defaults are now pandas' (`adjust=True`, `bias=False`), so
-  the numbers change; `.unadjusted().population()` gives the old ones. A
+  the numbers change; `.unadjusted().population()` gives the old ones to
+  within rounding. A
   new `serde` feature reads and writes a `CovarianceMatrix`. See the
   covariance crate's CHANGELOG and the migration guide.
 - **`smoothing::Hampel` is the published Hampel filter,** with one

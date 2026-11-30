@@ -181,4 +181,4 @@ See [Integer vs Float](../guides/integer-vs-float.md) for the caller rules and
 |---------|-----------------|
 | `std` (default) | Hardware `sqrt` / `exp` / `ln`, the clocks, and `alloc` |
 | `libm` | Pure Rust `sqrt` / `exp` / `ln` for `no_std`; the `std\|libm` rows above |
-| `alloc` | Runtime-sized windows and buffers: MOSUM, WindowedMedian, KAMA, Hampel, BoolWindow, the correlations and entropies, the adaptive filters, optimizers and bandits, Hurst, VarianceRatio, TwoScaleRv, CovarianceMatrix, QuantileNorm |
+| `alloc` | Runtime-sized windows and buffers: MOSUM, WindowedMedian, KAMA, Hampel, BoolWindow, the correlations and entropies, the adaptive filters, optimizers and bandits, Hurst, VarianceRatio, TwoScaleRv, CovarianceMatrix, EwmCovariance, QuantileNorm |

@@ -1275,7 +1275,7 @@ if let Some(matrix) = cov.matrix() {    // &CovarianceMatrix, no copy
 from the first one on and did not correct for bias: pandas'
 `adjust=False, bias=True`. The default is now pandas' own default,
 `adjust=True, bias=False`, which agrees with `EwmVar` on the diagonal.
-For the old numbers:
+For the old numbers, to within rounding:
 
 ```rust
 let mut cov = EwmCovariance::builder().dim(3).alpha(0.06)

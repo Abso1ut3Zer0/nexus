@@ -23,8 +23,9 @@ contained.
   `std_dev`, `correlation` (NaN where a variance is zero, as in NumPy
   and pandas), `variance_of` (`wᵀΣw`), `covariance_of` (`uᵀΣv`), `times`
   (`Σw`) and `copy_from`. Construction checks that it is square, finite,
-  symmetric to within rounding and has no negative variance, before
-  allocating. It does not check that it is positive semi-definite.
+  symmetric to within rounding and has no negative variance, and checks
+  the size before allocating. It does not check that it is positive
+  semi-definite.
 - **`EwmCovariance<A = Adjusted, B = Unbiased>`**: a covariance matrix
   that follows recent samples. It keeps a whole `CovarianceMatrix` and
   `matrix()` lends it with no copy, to read or to pass to a linear
