@@ -42,6 +42,8 @@ contained.
   is checked where it is given.
 - A `serde` feature: `Serialize` and `Deserialize` for `CovarianceMatrix`
   in a self-describing format such as JSON, reading the entries as one
-  list or as rows and running the constructors' checks.
+  list or as rows and running the constructors' checks. A key it does
+  not know is refused, and so is writing a matrix that is not finite,
+  which could not be read back.
 - `ConfigError` and `DataError` are re-exported, so the crate can be used
   without a direct dependency on `nexus-stats-core`.

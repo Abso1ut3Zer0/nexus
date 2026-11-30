@@ -8,39 +8,44 @@ use nexus_stats_core::math::{LIMIT_FOR_SQUARES, MulAdd, POWER_LIMIT, check_input
 use nexus_stats_core::parts::{EwWeight, Warmup};
 use nexus_stats_core::{ConfigError, DataError};
 
+/// What the marker types do. Private, so that the public traits can be
+/// named as bounds and nothing of this can be called or implemented from
+/// outside.
 mod sealed {
-    pub trait Sealed {}
-    impl Sealed for super::Adjusted {}
-    impl Sealed for super::Unadjusted {}
-    impl Sealed for super::Unbiased {}
-    impl Sealed for super::Population {}
+    use super::Weights;
+
+    pub trait Weighting {
+        /// Takes in one sample's weight, and returns its share of the
+        /// total.
+        fn admit(weights: &mut Weights, alpha: f64, decay: f64) -> f64;
+
+        /// The weights after a long history.
+        fn converged(alpha: f64) -> Weights;
+    }
+
+    pub trait Bias {
+        /// What the kept matrix is the weighted covariance divided by,
+        /// given the degrees of freedom the weights leave. 1 where it is
+        /// the weighted covariance itself.
+        fn divisor(freedom: f64) -> f64;
+
+        /// Whether there is an estimate at that many degrees of freedom.
+        fn defined(freedom: f64) -> bool;
+    }
 }
 
 /// How an [`EwmCovariance`] weights its samples: [`Adjusted`] or
 /// [`Unadjusted`]. Sealed.
-pub trait Weighting: sealed::Sealed + 'static {
-    /// Takes in one sample's weight, and returns its share of the total.
-    #[doc(hidden)]
-    fn admit(weights: &mut Weights, alpha: f64, decay: f64) -> f64;
-
-    /// The weights after a long history.
-    #[doc(hidden)]
-    fn converged(alpha: f64) -> Weights;
-}
+pub trait Weighting: sealed::Weighting + 'static {}
 
 /// Which estimate an [`EwmCovariance`] keeps: [`Unbiased`] or
 /// [`Population`]. Sealed.
-pub trait Bias: sealed::Sealed + 'static {
-    /// What the kept matrix is the weighted covariance divided by, given
-    /// the degrees of freedom the weights leave. 1 where it is the
-    /// weighted covariance itself.
-    #[doc(hidden)]
-    fn divisor(freedom: f64) -> f64;
+pub trait Bias: sealed::Bias + 'static {}
 
-    /// Whether there is an estimate at that many degrees of freedom.
-    #[doc(hidden)]
-    fn defined(freedom: f64) -> bool;
-}
+impl Weighting for Adjusted {}
+impl Weighting for Unadjusted {}
+impl Bias for Unbiased {}
+impl Bias for Population {}
 
 /// Each sample's weight is a power of the decay, and the estimate divides
 /// by their sum: pandas' `adjust=True`, its default. Early estimates are
@@ -66,7 +71,6 @@ pub struct Unbiased;
 pub struct Population;
 
 /// The sum of the samples' weights and of their squares.
-#[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Weights {
     sum: f64,
@@ -93,7 +97,7 @@ impl Weights {
     }
 }
 
-impl Weighting for Adjusted {
+impl sealed::Weighting for Adjusted {
     #[inline]
     fn admit(weights: &mut Weights, _alpha: f64, decay: f64) -> f64 {
         // Every earlier weight decays; the new sample enters at weight 1.
@@ -111,7 +115,7 @@ impl Weighting for Adjusted {
     }
 }
 
-impl Weighting for Unadjusted {
+impl sealed::Weighting for Unadjusted {
     #[inline]
     fn admit(weights: &mut Weights, alpha: f64, decay: f64) -> f64 {
         if weights.sum == 0.0 {
@@ -133,7 +137,7 @@ impl Weighting for Unadjusted {
     }
 }
 
-impl Bias for Unbiased {
+impl sealed::Bias for Unbiased {
     #[inline]
     fn divisor(freedom: f64) -> f64 {
         // With none, the weighted covariance is kept until there is some.
@@ -146,7 +150,7 @@ impl Bias for Unbiased {
     }
 }
 
-impl Bias for Population {
+impl sealed::Bias for Population {
     #[inline]
     fn divisor(_freedom: f64) -> f64 {
         1.0
@@ -269,6 +273,7 @@ impl<A: Weighting, B: Bias> EwmCovariance<A, B> {
         let (entries, means) = self.matrix.parts_mut();
         move_means(means, &mut self.deviations, sample, step.share);
         fade_and_add(entries, &self.deviations, step.kept, step.added);
+        self.matrix.set_has_means(true);
     }
 
     /// [`update`](Self::update), refusing a sample that would stay in the
@@ -347,7 +352,7 @@ impl<A: Weighting, B: Bias> EwmCovariance<A, B> {
         let (entries, means) = self.matrix.parts_mut();
         entries.fill(0.0);
         means.fill(0.0);
-        self.matrix.set_has_means(true);
+        self.matrix.set_has_means(false);
         self.weights = Weights::NONE;
         self.warmup = Warmup::new(self.min_samples, false);
         self.awaits_means = false;
@@ -1147,6 +1152,114 @@ mod tests {
     #[should_panic(expected = "sample must have dim values")]
     fn a_sample_of_the_wrong_length_panics() {
         builder().build().unwrap().update(&[1.0, 2.0]);
+    }
+
+    /// A reset clears a wait for means too: the next sample is a first
+    /// sample, not the means of a seed that is gone.
+    #[test]
+    fn reset_while_awaiting_means_is_a_new_one() {
+        let mut live = builder().seed(seed()).build().unwrap();
+        live.reset();
+        let mut fresh = builder().build().unwrap();
+        for t in 0..6 {
+            live.update(&row(t));
+            fresh.update(&row(t));
+            assert_eq!(live.matrix(), fresh.matrix());
+        }
+        assert_eq!(live.count(), 6);
+    }
+
+    /// From any state, a seed is the whole of the new state.
+    #[test]
+    fn reset_with_seed_from_each_state() {
+        let with_means = seed().with_means(&[100.0, 200.0, 300.0]).unwrap();
+
+        // Awaiting means, to a seed that has them.
+        let mut live = builder().seed(seed()).build().unwrap();
+        assert_eq!(live.reset_with_seed(&with_means), Ok(()));
+        assert_eq!(live.matrix().unwrap(), &with_means);
+        live.update(&[100.0, 200.0, 300.0]);
+        assert!(live.matrix().unwrap().variance(0) < 4.0);
+
+        // Primed from samples, to a seed that has none.
+        let mut live = builder().build().unwrap();
+        for t in 0..5 {
+            live.update(&row(t));
+        }
+        assert_eq!(live.reset_with_seed(&seed()), Ok(()));
+        assert_eq!(live.matrix().unwrap().means(), None);
+        assert_eq!(live.count(), 0);
+        live.update(&row(0));
+        assert_eq!(live.matrix().unwrap().means().unwrap(), row(0));
+        assert_eq!(live.matrix().unwrap().as_slice(), seed().as_slice());
+    }
+
+    /// A seed is an estimate, however many samples were asked for.
+    #[test]
+    fn a_seed_does_not_wait_for_min_samples() {
+        let live = builder().min_samples(10).seed(seed()).build().unwrap();
+        assert!(live.is_primed());
+        assert_eq!(live.min_samples(), 10);
+
+        // Without one, after a reset, it waits again.
+        let mut live = live;
+        live.reset();
+        for t in 0..9 {
+            live.update(&row(t));
+            assert!(live.matrix().is_none());
+        }
+        live.update(&row(9));
+        assert!(live.matrix().is_some());
+    }
+
+    /// The unadjusted form's first sample is a first sample again after a
+    /// reset: it takes the whole weight.
+    #[test]
+    fn the_unadjusted_form_starts_again_after_a_reset() {
+        let mut live = builder().unadjusted().population().build().unwrap();
+        for t in 0..8 {
+            live.update(&row(t));
+        }
+        live.reset();
+        let reference = (&UNADJUSTED_POPULATION, &UNADJUSTED_MEANS);
+        follows_pandas(live, reference.0, reference.1);
+    }
+
+    /// One variable: the matrix is its variance.
+    #[test]
+    fn one_variable_is_ewm_var() {
+        let mut live = EwmCovariance::builder()
+            .dim(1)
+            .alpha(ALPHA)
+            .build()
+            .unwrap();
+        let mut scalar = EwmVar::builder().alpha(ALPHA).build().unwrap();
+        for t in 0..15 {
+            live.update(&[sample(t, 0)]);
+            let _ = scalar.update(sample(t, 0));
+        }
+        let (matrix, reading) = (live.matrix().unwrap(), scalar.value().unwrap());
+        assert_eq!(matrix.as_slice().len(), 1);
+        assert!((matrix.variance(0) / reading.variance - 1.0).abs() < 1e-11);
+        assert_eq!(matrix.correlation(0, 0), 1.0);
+    }
+
+    #[test]
+    fn a_decay_by_half_life() {
+        let live = EwmCovariance::builder()
+            .dim(2)
+            .halflife(1.0)
+            .build()
+            .unwrap();
+        assert_eq!(live.alpha(), 0.5);
+    }
+
+    /// Before any sample there are no means to show.
+    #[test]
+    fn a_new_one_has_no_means_yet() {
+        use alloc::format;
+        let live = builder().build().unwrap();
+        assert!(format!("{live:?}").contains("means: None"));
     }
 
     /// The length is misuse whatever the values are.

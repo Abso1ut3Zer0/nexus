@@ -40,17 +40,19 @@ use nexus_stats_core::math::MulAdd;
 /// # From a file
 ///
 /// With the `serde` feature it reads and writes in a self-describing
-/// `serde` format, such as JSON, TOML or MessagePack. A format that does
-/// not carry its own structure, such as bincode, cannot tell the two
-/// shapes apart and is not supported. The entries are one list of
-/// `dim * dim` with a `dim`, or a list of rows, and `means` is optional:
+/// `serde` format, such as JSON. A format that does not carry its own
+/// structure, such as bincode, cannot tell the two shapes apart and is
+/// not supported. The entries are one list of `dim * dim` with a `dim`,
+/// or a list of rows, and `means` is optional:
 ///
 /// ```json
 /// { "dim": 2, "values": [4.0, 1.0, 1.0, 9.0], "means": [0.5, -0.5] }
 /// { "values": [[4.0, 1.0], [1.0, 9.0]] }
 /// ```
 ///
-/// Reading runs the same checks as the constructors.
+/// Reading runs the same checks as the constructors, and refuses a key
+/// it does not know. Writing refuses a matrix that is not finite, which
+/// could not be read back.
 ///
 /// # Examples
 ///
@@ -324,12 +326,17 @@ impl CovarianceMatrix {
                 "CovarianceMatrix entries must be finite",
             ));
         }
+        // The whole diagonal first: the symmetry check reads it.
+        if values
+            .iter()
+            .step_by(dim + 1)
+            .any(|&variance| variance < 0.0)
+        {
+            return Err(ConfigError::Invalid(
+                "CovarianceMatrix has a negative variance",
+            ));
+        }
         for i in 0..dim {
-            if values[i * dim + i] < 0.0 {
-                return Err(ConfigError::Invalid(
-                    "CovarianceMatrix has a negative variance",
-                ));
-            }
             for j in i + 1..dim {
                 let (upper, lower) = (values[i * dim + j], values[j * dim + i]);
                 let variances = (values[i * dim + i], values[j * dim + j]);
@@ -378,10 +385,14 @@ mod wire {
         means: Option<&'a [f64]>,
     }
 
+    /// A misspelt key is an error, not a matrix without its means.
     #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct Read {
+        #[serde(default)]
         dim: Option<usize>,
         values: Entries,
+        #[serde(default)]
         means: Option<Vec<f64>>,
     }
 
@@ -394,7 +405,14 @@ mod wire {
     }
 
     impl Serialize for CovarianceMatrix {
+        /// Refuses a matrix that reading would refuse: one with a NaN or
+        /// an infinity, which an unchecked update can leave.
         fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            if !self.data.iter().all(|value| value.is_finite()) {
+                return Err(serde::ser::Error::custom(
+                    "CovarianceMatrix entries must be finite",
+                ));
+            }
             let written = Written {
                 dim: self.dim(),
                 values: self.as_slice(),
@@ -437,10 +455,17 @@ fn symmetric(upper: f64, lower: f64, variances: (f64, f64)) -> bool {
     if gap <= tolerance * upper.abs().max(lower.abs()) {
         return true;
     }
-    // gap^2 <= tolerance^2 * s_ii * s_jj, as two quotients. One that
-    // overflows, or a variance of zero, settles nothing.
+    // gap^2 <= tolerance^2 * s_ii * s_jj, as two quotients, with the
+    // variances either way round: the answer must not depend on which
+    // variable is first.
     let apart = gap / tolerance;
-    let (needed, allowed) = (apart / variances.0, variances.1 / apart);
+    within(apart, variances.0, variances.1) || within(apart, variances.1, variances.0)
+}
+
+/// Whether `apart / divided <= over / apart`. A quotient that overflows,
+/// or a variance of zero, settles nothing.
+fn within(apart: f64, divided: f64, over: f64) -> bool {
+    let (needed, allowed) = (apart / divided, over / apart);
     needed.is_finite() && allowed > 0.0 && needed <= allowed
 }
 
@@ -593,6 +618,12 @@ mod tests {
         assert!(beside_zero.is_err());
         let far_apart = CovarianceMatrix::from_rows(&[[5e-324, 8.9e-19], [0.0, 5e306]]);
         assert!(far_apart.is_err());
+
+        // The same pair is judged the same whichever variable is first.
+        let gap = 1e-11 * 8.0 * f64::EPSILON;
+        let small_first = CovarianceMatrix::from_rows(&[[1e-320, gap], [0.0, 1e300]]);
+        let large_first = CovarianceMatrix::from_rows(&[[1e300, gap], [0.0, 1e-320]]);
+        assert!(small_first.is_ok() && large_first.is_ok());
     }
 
     /// A size whose square is not a length, or is not the number of
@@ -619,6 +650,35 @@ mod tests {
         assert!(CovarianceMatrix::from_rows(&ragged).is_err());
         let empty: [[f64; 0]; 0] = [];
         assert!(CovarianceMatrix::from_rows(&empty).is_err());
+    }
+
+    /// A negative variance is named as that, wherever it is.
+    #[test]
+    fn a_negative_variance_is_reported_as_one() {
+        for rows in [[[1.0, 1e-20], [0.0, -1.0]], [[-1.0, 0.5], [0.5, 1.0]]] {
+            let refused = CovarianceMatrix::from_rows(&rows).unwrap_err();
+            assert_eq!(
+                refused,
+                ConfigError::Invalid("CovarianceMatrix has a negative variance")
+            );
+        }
+    }
+
+    #[test]
+    fn one_variable() {
+        let matrix = CovarianceMatrix::from_rows(&[[2.5]]).unwrap();
+        assert_eq!(
+            (matrix.dim(), matrix.as_slice(), matrix.row(0)),
+            (1, &[2.5][..], &[2.5][..])
+        );
+        assert_eq!(matrix.diagonal().collect::<Vec<_>>(), [2.5]);
+        assert_eq!(matrix.variance_of(&[2.0]), 10.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "CovarianceMatrix index out of range")]
+    fn a_row_out_of_range_panics() {
+        let _ = three().row(3);
     }
 
     /// Not positive semi-definite, and not our business.
@@ -656,6 +716,30 @@ mod tests {
             (two.dim(), two.covariance(0, 1), two.means()),
             (2, 1.0, None)
         );
+    }
+
+    /// A matrix that could not be read back is not written.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serde_does_not_write_a_matrix_that_is_not_finite() {
+        let mut matrix = three();
+        matrix.parts_mut().0[0] = f64::NAN;
+        assert!(serde_json::to_string(&matrix).is_err());
+        let mut matrix = three().with_means(&[1.0, 2.0, 3.0]).unwrap();
+        matrix.parts_mut().1[2] = f64::INFINITY;
+        assert!(serde_json::to_string(&matrix).is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serde_reads_the_shapes_it_documents() {
+        let read = |text: &str| serde_json::from_str::<CovarianceMatrix>(text);
+        // Rows with a `dim` that agrees, and means given as null.
+        let rows = "{\"dim\": 2, \"values\": [[4.0, 1.0], [1.0, 9.0]], \"means\": null}";
+        assert_eq!(read(rows).unwrap().means(), None);
+        // A misspelt key is not passed over.
+        assert!(read("{\"values\": [[4.0, 1.0], [1.0, 9.0]], \"mean\": [1.0, 2.0]}").is_err());
+        assert!(read("{\"dim\": 0, \"values\": []}").is_err());
     }
 
     /// Reading runs the constructors' checks.
