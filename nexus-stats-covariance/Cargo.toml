@@ -1,0 +1,30 @@
+[package]
+name = "nexus-stats-covariance"
+version = "0.1.0"
+description = "Covariance matrices for nexus-stats: a matrix value type and streaming estimators"
+readme = "README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = ["std"]
+std = ["nexus-stats-core/std", "alloc"]
+alloc = ["nexus-stats-core/alloc"]
+libm = ["nexus-stats-core/libm"]
+# `Serialize` and `Deserialize` for `CovarianceMatrix`.
+serde = ["dep:serde", "alloc"]
+
+[dependencies]
+nexus-stats-core = { version = "3.0.1", path = "../nexus-stats-core", default-features = false }
+serde = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
+
+[dev-dependencies]
+nexus-stats-smoothing = { version = "2.0.0", path = "../nexus-stats-smoothing" }
+serde_json = "1"
+
+[lints]
+workspace = true

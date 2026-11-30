@@ -49,7 +49,7 @@ information. Builders follow their type: `EmaF64Builder` → `EmaBuilder`,
 | `LivenessU64` | `Liveness<T>` (see the time section) |
 | `LpmF64` | `Lpm` |
 | `MomentsF64` | `Moments` |
-| `OnlineCovarianceF64` | `CovarianceMatrix` |
+| `OnlineCovarianceF64` | `EwmCovariance` in the new covariance crate (see the section below); `CovarianceMatrix` is now the matrix it lends |
 | `WallClock` | `MonotonicClock`, now deprecated; pass an `Instant` or an integer time (see the time section) |
 | `CoDelBuilder::window(n)` | `interval(n)` |
 | `BucketAccumulator` | `CountBucket`, `TimeBucket`, `WeightBucket` (see the section below) |
@@ -1237,6 +1237,59 @@ A NaN or an infinity can stay in one of the five markers and spoil the
 estimate from then on. `checked_update` refuses those, and a sample above
 `1e240` in magnitude, and leaves the type unchanged. The estimates
 themselves have not changed.
+
+### `CovarianceMatrix` and `EwmCovariance`
+
+Covariance matrices have their own crate, `nexus-stats-covariance`,
+reached as `nexus_stats::covariance` behind the `covariance` feature (on
+by default). The exponentially weighted estimator that was called
+`statistics::CovarianceMatrix` is now `covariance::EwmCovariance`.
+`covariance::CovarianceMatrix` is a new type with the old name: the
+matrix as a value, which the estimator keeps and lends.
+
+```rust
+// Before
+let mut cov = CovarianceMatrix::builder().dim(3).alpha(0.06).build()?;
+cov.update(&returns)?;
+let c = cov.covariance(0, 1);           // Option<f64>
+let flat = cov.as_matrix();
+
+// After
+let mut cov = EwmCovariance::builder().dim(3).alpha(0.06).build()?;
+cov.update(&returns);
+if let Some(matrix) = cov.matrix() {    // &CovarianceMatrix, no copy
+    let c = matrix.covariance(0, 1);    // f64
+    let flat = matrix.as_slice();
+}
+```
+
+| Before | After |
+|---|---|
+| `update` validated and returned a `Result` | `update` does the arithmetic; `checked_update` refuses a NaN, an infinity or a value above `1e120` |
+| each reader returned an `Option` | `matrix()` is the one `Option`, and the readers on the matrix return numbers |
+| `correlation` was `None` for a variance under `f64::EPSILON` | NaN where a variance is zero, as in NumPy and pandas |
+| `as_matrix()` | `matrix()?.as_slice()` |
+| `mean(i)`, from the first sample | `matrix()?.means()`, once there is a matrix: `min_samples`, at least 2 |
+
+**The numbers change.** The old type gave a new sample the weight `alpha`
+from the first one on and did not correct for bias: pandas'
+`adjust=False, bias=True`. The default is now pandas' own default,
+`adjust=True, bias=False`, which agrees with `EwmVar` on the diagonal.
+For the old numbers:
+
+```rust
+let mut cov = EwmCovariance::builder().dim(3).alpha(0.06)
+    .unadjusted().population().build()?;   // EwmCovariance<Unadjusted, Population>
+```
+
+The two choices are type parameters, since they decide what is computed.
+The size and the decay are values on the builder.
+
+New with it: a seed (`.seed(matrix)`, an estimate at once),
+`reset_with_seed`,
+`min_samples`, a decay by `span`, and on the matrix
+`variance_of`, `covariance_of`, `times`, `row`, `diagonal`, `std_dev`,
+`copy_from`, and `Serialize` and `Deserialize` behind the `serde` feature.
 
 ## 5. Checklist
 

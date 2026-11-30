@@ -12,6 +12,11 @@ contained.
 
 ### Changed (breaking)
 
+- **`CovarianceMatrix` moves out, to the new `nexus-stats-covariance`
+  crate**, where it is two types: `EwmCovariance`, the exponentially
+  weighted estimator, and a `CovarianceMatrix` that is the matrix it
+  keeps, as a value. `CovarianceMatrixBuilder` is removed with it. See
+  that crate's changelog.
 - **`Percentile::update` does the arithmetic and takes an `f64`, `i64`,
   `u64` or `i128`**, through the new sealed `Number` trait. It no
   longer validates or returns a `Result`. A NaN or an infinity can

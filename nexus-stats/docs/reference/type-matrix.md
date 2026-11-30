@@ -60,7 +60,8 @@ See [Integer vs Float](../guides/integer-vs-float.md) for the caller rules and
 | `Moments` | `f64` | — | core (`statistics`) |
 | `EwmVar` | `f64` | — | smoothing |
 | `Covariance` | `f64` | — | core (`statistics`) |
-| `CovarianceMatrix` | `f64` | `alloc` | core (`statistics`) |
+| `CovarianceMatrix` (a value, not an estimator) | `f64` | `alloc`; `serde` to read and write | covariance |
+| `EwmCovariance<A, B>` (→ `&CovarianceMatrix`) | `&[f64]` | `alloc` | covariance |
 | `HarmonicMean` | `f64` | — | core (`statistics`) |
 | `Percentile` | `f64`, `i64`, `u64` or `i128` in (`Number`), `f64` out | — | core (`statistics`) |
 | `Lpm` | `f64` | — | trading |

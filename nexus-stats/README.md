@@ -3,7 +3,7 @@
 Fixed-memory, zero-allocation streaming statistics for real-time systems.
 
 Scalar primitives are O(1) per update; window and dimension types
-(`WindowedMedian`, `Kama`, `Hampel`, `Bocpd`, `RlsFilter`, `CovarianceMatrix`,
+(`WindowedMedian`, `Kama`, `Hampel`, `Bocpd`, `RlsFilter`, `EwmCovariance`,
 `OnlineKMeans`, `QuantileNorm`) cost O(window) or O(d²) and say so on their
 page. Memory is fixed after construction. The crates are `no_std`; types
 marked *(alloc)* or *(std|libm)* in the tables below need those features.
@@ -26,7 +26,6 @@ without latency jitter.
 
 **Not yet migrated.** These types have not been moved to these guarantees. Most still validate in `update` and return a `Result`. The list shrinks with each release of the 7.0 series.
 
-- `statistics`: `CovarianceMatrix`
 - `normalization`: `MinMaxNorm`, `QuantileNorm`
 - `trading`: `Cvar`, `KyleLambda`
 - `control`, `frequency`: every type
@@ -113,6 +112,7 @@ docs, and each module's docs say which type to use for what.
 | `Moments` | Online skewness & kurtosis (Pébay, 2008). Merge support | 17 |
 | `EwmVar` | Exponentially weighted variance | 7 |
 | `Covariance` | Online covariance + Pearson correlation | 11 |
+| `EwmCovariance` *(covariance, alloc)* | Exponentially weighted covariance matrix, lent whole for use on the tick | O(d²) |
 | `HarmonicMean` | Correct average for rates/throughputs | 6 |
 | `BipowerVariation` *(std\|libm)* | Jump-robust volatility (BV vs RV) | 22 |
 | `RollSpread` *(std\|libm)* | Implicit bid-ask spread from autocovariance | 21 |
@@ -287,7 +287,8 @@ taskset -c 0 ./target/release/examples/perf_stats
 |---------|---------|------|
 | `std` | yes | `Instant` as a clock, hardware intrinsics for `sqrt`/`exp`; implies `alloc` |
 | `libm` | no | Pure Rust math fallback for `no_std` |
-| `alloc` | no (implied by `std`) | Runtime-sized tables (Mosum, WindowedMedian, Kama, BoolWindow, TopK), adaptive filters, optimizers |
+| `alloc` | no (implied by `std`) | Runtime-sized tables (Mosum, WindowedMedian, Kama, BoolWindow, TopK), adaptive filters, optimizers, covariance matrices |
+| `serde` | no | `Serialize` and `Deserialize` for `covariance::CovarianceMatrix` |
 
 One of `std` or `libm` must be enabled. Update hot paths never use
 transcendentals — `sqrt` and `exp` are only used in queries (`std_dev()`)
@@ -305,6 +306,7 @@ nexus-stats is split into workspace crates for independent compilation and featu
 - **nexus-stats-monitoring** — PeakToTrough, windowed extremes, EventRate, ErrorRate, Jitter, Liveness, CoDel, the saturation monitors
 - **nexus-stats-normalization** — ZScoreNorm, MinMaxNorm, QuantileNorm
 - **nexus-stats-trading** — VarianceRatio, TwoScaleRv, BipowerVariation, Amihud, RollSpread, KyleLambda, Lpm, Cvar
+- **nexus-stats-covariance** — CovarianceMatrix, EwmCovariance
 
 The top-level `nexus-stats` crate re-exports everything. Use the sub-crates directly if you only need a subset.
 

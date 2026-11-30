@@ -14,8 +14,8 @@
 //!
 //! ## Two streams together
 //!
-//! - [`Covariance`]: covariance and correlation of a pair.
-//! - [`CovarianceMatrix`]: the same for many streams at once.
+//! - [`Covariance`]: covariance and correlation of a pair. For many
+//!   streams at once, covariance matrices are in `nexus-stats-covariance`.
 //!
 //! ## Change from one sample to the next
 //!
@@ -35,8 +35,6 @@
 
 mod bucket;
 mod covariance;
-#[cfg(feature = "alloc")]
-mod covariance_matrix;
 mod diff;
 mod harmonic_mean;
 mod moments;
@@ -45,8 +43,6 @@ mod welford;
 
 pub use bucket::*;
 pub use covariance::*;
-#[cfg(feature = "alloc")]
-pub use covariance_matrix::*;
 pub use diff::*;
 pub use harmonic_mean::*;
 pub use moments::*;

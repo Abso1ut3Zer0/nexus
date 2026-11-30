@@ -4,7 +4,7 @@
 //! Fixed-memory, zero-allocation streaming statistics for real-time systems.
 //!
 //! 60+ algorithms. Scalar types are O(1) per update; window and dimension types
-//! (`WindowedMedian`, `Kama`, `Hampel`, `Bocpd`, `RlsFilter`, `CovarianceMatrix`,
+//! (`WindowedMedian`, `Kama`, `Hampel`, `Bocpd`, `RlsFilter`, `EwmCovariance`,
 //! `OnlineKMeans`, `QuantileNorm`) cost O(window) or O(d²) and say so on their page.
 //! Memory is fixed after construction.
 //! Core types are `no_std` compatible; types marked *(std)* require the `std` feature,
@@ -23,8 +23,8 @@
 //!
 //! Every crate is on by default. To compile less, turn the defaults off and
 //! name the features you need (`smoothing`, `detection`, `regression`,
-//! `control`, `trading`, `monitoring`, `normalization`); their types come
-//! through the same module paths:
+//! `control`, `trading`, `covariance`, `monitoring`, `normalization`); their
+//! types come through the same module paths:
 //!
 //! ```rust,ignore
 //! // Requires `smoothing` feature
@@ -72,7 +72,7 @@
 //!
 //! | Module | Contents |
 //! |--------|----------|
-//! | [`statistics`] | Welford, Moments, Covariance, HarmonicMean, Percentile, CountBucket, TimeBucket, WeightBucket, FirstDiff, SecondDiff, CovarianceMatrix *(alloc)* |
+//! | [`statistics`] | Welford, Moments, Covariance, HarmonicMean, Percentile, CountBucket, TimeBucket, WeightBucket, FirstDiff, SecondDiff |
 //! | `storage` *(alloc)* | Ring, the fixed-capacity ring the windowed types share |
 //!
 //! ## Behind a feature (all on by default)
@@ -91,6 +91,7 @@
 //! | `monitoring` | `monitoring` | PeakToTrough, WindowedMax, WindowedMin, PeakHold, CoDel, PollSaturation, SojournSaturation, Liveness *(alloc)*, EventRate *(std\|libm)*, Jitter, ErrorRate |
 //! | `normalization` | `normalization` | MinMaxNorm, ZScoreNorm *(std\|libm)*, QuantileNorm *(alloc)* |
 //! | `trading` | `trading` | Amihud, Lpm, Cvar, BipowerVariation *(std\|libm)*, RollSpread *(std\|libm)*, TwoScaleRv *(alloc, std\|libm)*, VarianceRatio *(alloc, std\|libm)*, KyleLambda *(with `regression`)* |
+//! | `covariance` | `covariance` | CovarianceMatrix *(alloc)*, EwmCovariance *(alloc)* |
 //! | `full` | all | Everything above |
 //!
 //! # Features
@@ -105,9 +106,11 @@
 //! | `regression` | yes | Regression, learning and estimation types |
 //! | `control` | yes | PeakDetector, BoolWindow, and the frequency types |
 //! | `trading` | yes | Trading and market-microstructure statistics |
+//! | `covariance` | yes | Covariance matrices; brings in `alloc` |
+//! | `serde` | no | `Serialize` and `Deserialize` for `covariance::CovarianceMatrix` |
 //! | `monitoring` | yes | Monitors for a running system |
 //! | `normalization` | yes | Normalizers (brings in `nexus-stats-monitoring`) |
-//! | `full` | yes | All of the seven above |
+//! | `full` | yes | All of the eight crates above |
 
 // Re-export core types at crate root
 pub use nexus_stats_core::{
@@ -234,6 +237,15 @@ pub mod learning {
 #[cfg(feature = "control")]
 pub mod frequency {
     pub use nexus_stats_control::frequency::*;
+}
+
+/// Covariance matrices: a matrix as a value, and one that follows recent
+/// samples.
+///
+/// Requires the `covariance` feature.
+#[cfg(feature = "covariance")]
+pub mod covariance {
+    pub use nexus_stats_covariance::*;
 }
 
 /// Trading and market-microstructure statistics.
