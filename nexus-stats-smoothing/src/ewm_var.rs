@@ -1,5 +1,4 @@
-use nexus_stats_core::math::MulAdd;
-use nexus_stats_core::parts::{EwWeight, MeanSquares, Warmup};
+use nexus_stats_core::parts::{EwWeight, MeanSquares, Warmup, Weight, WeightSums};
 
 /// Exponentially weighted mean and variance.
 ///
@@ -30,15 +29,13 @@ use nexus_stats_core::parts::{EwWeight, MeanSquares, Warmup};
 /// ```
 #[derive(Debug, Clone)]
 pub struct EwmVar {
-    alpha: f64,
-    /// `1 - alpha`: what one sample does to every earlier weight.
-    decay: f64,
+    /// `alpha`, and `1 - alpha`: what one sample does to every earlier
+    /// weight.
+    weight: Weight,
     /// The mean, and the weighted sum of squared deviations from it.
     spread: MeanSquares,
-    /// Sum of the weights.
-    weight: f64,
-    /// Sum of the squared weights.
-    weight_squares: f64,
+    /// The sum of the weights, and of their squares.
+    sums: WeightSums,
     warmup: Warmup,
     /// What `reset` restores.
     seed: Option<MeanVariance>,
@@ -91,11 +88,9 @@ impl EwmVar {
         self.warmup.tick();
 
         // Every earlier weight decays; the new sample enters at weight 1.
-        self.weight = self.decay.fma(self.weight, 1.0);
-        self.weight_squares = (self.decay * self.decay).fma(self.weight_squares, 1.0);
-
-        self.spread
-            .record_fading(sample, 1.0 / self.weight, self.decay);
+        let decay = self.weight.complement();
+        let share = self.sums.admit_adjusted(decay);
+        self.spread.record_fading(sample, share, decay);
 
         self.value()
     }
@@ -146,7 +141,7 @@ impl EwmVar {
         }
 
         // The unbiased divisor for weighted samples: W - W2 / W.
-        let divisor = self.weight - self.weight_squares / self.weight;
+        let divisor = self.sums.divisor();
 
         // No degrees of freedom: no reading, as pandas' `ewmcov`.
         if divisor <= 0.0 {
@@ -162,7 +157,7 @@ impl EwmVar {
     /// The smoothing factor alpha.
     #[must_use]
     pub fn alpha(&self) -> f64 {
-        self.alpha
+        self.weight.alpha()
     }
 
     /// Number of samples fed since construction or `reset`. A seed is not a
@@ -186,19 +181,13 @@ impl EwmVar {
 
         let Some(seed) = self.seed else {
             self.spread = MeanSquares::new();
-            self.weight = 0.0;
-            self.weight_squares = 0.0;
+            self.sums = WeightSums::new();
             return;
         };
 
-        // Where the two weight sums converge: 1 / (1 - decay) and
-        // 1 / (1 - decay^2).
-        self.weight = 1.0 / self.alpha;
-        self.weight_squares = 1.0 / (self.alpha * (2.0 - self.alpha));
-        self.spread = MeanSquares::from_parts(
-            seed.mean,
-            seed.variance * (self.weight - self.weight_squares / self.weight),
-        );
+        // As if the seed had come from a long history.
+        self.sums = WeightSums::converged_adjusted(self.weight.alpha());
+        self.spread = MeanSquares::from_parts(seed.mean, seed.variance * self.sums.divisor());
     }
 
     /// Resets to no samples, starting from `mean` and `variance` as a new
@@ -304,11 +293,9 @@ impl EwmVarBuilder {
         }
 
         let mut tracker = EwmVar {
-            alpha,
-            decay: 1.0 - alpha,
+            weight: Weight::new(alpha),
             spread: MeanSquares::new(),
-            weight: 0.0,
-            weight_squares: 0.0,
+            sums: WeightSums::new(),
             warmup: Warmup::new(self.min_samples, self.seed.is_some()),
             seed: self.seed,
         };

@@ -56,6 +56,9 @@ contained.
 - `EwmVar` keeps its mean and squared deviations in the shared
   `MeanSquares` part, and `Kama` caps its efficiency ratio with the
   shared `math::at_most`. No change in results.
+- `EwmVar` keeps its weight in the shared `Weight` part and the sums of
+  its weights in the new `WeightSums`, which `EwmCovariance` shares. No
+  change in results.
 
 ### Changed (breaking)
 
