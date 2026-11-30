@@ -5,7 +5,7 @@ Core types shared across the nexus-stats ecosystem.
 The foundation of the nexus-stats crates, and the descriptive statistics they build on:
 
 - the shared pieces: error enums, the `Accuracy` report, the `Sample` and `Float` traits, math utilities, ring storage, and the clock traits (`Tick`, `Span`, `Timestamp`) with the named time types (`Nanos`, `Micros`, `Millis`, `Seconds`);
-- the descriptive statistics: Welford, Moments, Covariance, CovarianceMatrix, HarmonicMean, Percentile, CountBucket, TimeBucket, WeightBucket, FirstDiff, SecondDiff.
+- the descriptive statistics: Welford, Moments, Covariance, HarmonicMean, Percentile, CountBucket, TimeBucket, WeightBucket, FirstDiff, SecondDiff.
 
 Every other concept (smoothing, detection, monitoring, control, normalization, regression, trading) has its own crate.
 
@@ -21,8 +21,6 @@ Every other concept (smoothing, detection, monitoring, control, normalization, r
 - **A reader reports what the arithmetic gives,** NaN included where the true answer is undefined. It never substitutes a number. The library protects the state. It does not promise a reading is never NaN.
 - **A reading is an `Option`.** `None` until there is enough data, never a placeholder value.
 - **A published algorithm is implemented as published.** A type that comes from a paper or a standard follows it. Where floating point needs more care than the source gives (cancellation, overflow, a divisor near zero), the type adds the guard practitioners use, and its docs say which.
-
-**Not yet migrated:** `CovarianceMatrix`. It has not been moved to these guarantees: it still validates in `update` and returns a `Result`.
 
 ## License
 

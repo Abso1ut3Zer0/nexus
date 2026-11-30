@@ -12,6 +12,17 @@ contained.
 
 ### Changed (breaking)
 
+- **Covariance matrices have their own crate and module:
+  `covariance::CovarianceMatrix` and `covariance::EwmCovariance`,**
+  behind a new `covariance` feature that is on by default.
+  `statistics::CovarianceMatrix`, an exponentially weighted estimator, is
+  gone from core: the estimator is `covariance::EwmCovariance`, and
+  `covariance::CovarianceMatrix` is the matrix it keeps and lends, as a
+  value. The defaults are now pandas' (`adjust=True`, `bias=False`), so
+  the numbers change; `.unadjusted().population()` gives the old ones to
+  within rounding. A
+  new `serde` feature reads and writes a `CovarianceMatrix`. See the
+  covariance crate's CHANGELOG and the migration guide.
 - **`smoothing::Hampel` is the published Hampel filter,** with one
   threshold, and **`smoothing::Kama`'s period counts price changes,** as
   in Kaufman's rule. Both gave values no reference gives. Both now return

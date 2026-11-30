@@ -26,6 +26,7 @@ members = [
 	"nexus-stats-regression",
 	"nexus-stats-control",
 	"nexus-stats-trading",
+	"nexus-stats-covariance",
 	"nexus-stats-monitoring",
 	"nexus-stats-normalization",
 	"nexus-rate",

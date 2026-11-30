@@ -92,6 +92,7 @@ type with timestamps, or `PollSaturation`, which is weighted per message.
   - Extends Welford to 3rd/4th moments. Fat tail and asymmetry detection.
 - Exponentially weighted variance (recent volatility) → **EwmVar**
   - More responsive than Welford. RiskMetrics pattern.
+- That for several streams together, as a matrix to read or pass to a linear algebra library → **EwmCovariance** (`covariance`)
 - Are two signals correlated? → **Covariance**
   - Online Pearson correlation. Supports merge.
 - Average of rates/throughputs → **HarmonicMean**
