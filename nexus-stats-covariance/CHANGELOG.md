@@ -10,6 +10,12 @@ contained.
 
 ## [Unreleased]
 
+### Changed (internal)
+
+- `EwmCovariance` keeps its weight in the shared `Weight` part and the
+  sums of its weights in the new `WeightSums`, which `EwmVar` shares. No
+  change in results.
+
 ### Added
 
 - The crate, for covariance matrices. It takes over from

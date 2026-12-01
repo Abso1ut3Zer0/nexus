@@ -59,6 +59,13 @@ contained.
 
 ### Changed (internal)
 
+- **`parts::WeightSums`** (doc-hidden): the sum of an exponentially
+  weighted estimate's weights and of their squares, for either form of
+  weighting. `admit_adjusted` and `admit_unadjusted` take in a sample
+  and return its share, `divisor` and `freedom` are what an unbiased
+  variance divides by, and `converged_adjusted` and
+  `converged_unadjusted` are where a long history arrives. `EwmVar` and
+  `EwmCovariance` are built from it.
 - **`parts::MeanSquares`** (doc-hidden): a running mean and the sum of
   squared distances from it, the state of Welford's algorithm and of
   West's for weighted samples. `record`, `record_weighted` and

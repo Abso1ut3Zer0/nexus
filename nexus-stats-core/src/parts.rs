@@ -409,6 +409,99 @@ impl Warmup {
     }
 }
 
+/// The sum of an exponentially weighted estimate's weights, and of their
+/// squares.
+///
+/// What the two forms of weighting keep, as pandas' `ewm` does: the sum
+/// `W` scales a weighted sum to a mean, and with the sum of squares `W2`
+/// gives the degrees of freedom the weights leave, for an unbiased
+/// variance. A type says which form it is by the methods it calls.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct WeightSums {
+    sum: f64,
+    squares: f64,
+}
+
+impl WeightSums {
+    /// No samples.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            sum: 0.0,
+            squares: 0.0,
+        }
+    }
+
+    /// Takes in one sample, each earlier weight decaying and the new one
+    /// entering at 1: pandas' `adjust=True`. Returns the sample's share
+    /// of the total, `1 / W`.
+    #[inline]
+    pub fn admit_adjusted(&mut self, decay: f64) -> f64 {
+        self.sum = decay.fma(self.sum, 1.0);
+        self.squares = (decay * decay).fma(self.squares, 1.0);
+        1.0 / self.sum
+    }
+
+    /// Takes in one sample at the weight `alpha`, the earlier ones
+    /// decaying, so that the weights always sum to 1: pandas'
+    /// `adjust=False`. The first sample is all there is, and has the
+    /// whole weight. Returns the sample's share of the total.
+    #[inline]
+    pub fn admit_unadjusted(&mut self, alpha: f64, decay: f64) -> f64 {
+        if self.sum == 0.0 {
+            self.sum = 1.0;
+            self.squares = 1.0;
+            return 1.0;
+        }
+        self.squares = (decay * decay).fma(self.squares, alpha * alpha);
+        alpha
+    }
+
+    /// Where the adjusted sums settle after a long history: `1 / alpha`
+    /// and `1 / (alpha (2 - alpha))`.
+    #[must_use]
+    pub fn converged_adjusted(alpha: f64) -> Self {
+        Self {
+            sum: 1.0 / alpha,
+            squares: 1.0 / (alpha * (2.0 - alpha)),
+        }
+    }
+
+    /// Where the unadjusted sums settle: 1 and `alpha / (2 - alpha)`.
+    #[must_use]
+    pub fn converged_unadjusted(alpha: f64) -> Self {
+        Self {
+            sum: 1.0,
+            squares: alpha / (2.0 - alpha),
+        }
+    }
+
+    /// The sum of the weights, `W`.
+    #[inline]
+    #[must_use]
+    pub const fn sum(self) -> f64 {
+        self.sum
+    }
+
+    /// What a sum of weighted squared deviations is divided by for an
+    /// unbiased variance: `W - W2 / W`. Zero for one sample.
+    #[inline]
+    #[must_use]
+    pub fn divisor(self) -> f64 {
+        self.sum - self.squares / self.sum
+    }
+
+    /// The same as a fraction of the weight, `1 - W2 / W^2`: what a
+    /// weighted variance is divided by to be unbiased. Zero for one
+    /// sample, and NaN for none.
+    #[inline]
+    #[must_use]
+    pub fn freedom(self) -> f64 {
+        1.0 - self.squares / (self.sum * self.sum)
+    }
+}
+
 /// A smoothing weight with its complement, `1 - alpha`.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -753,6 +846,61 @@ mod tests {
         assert_eq!((deviation.before, deviation.after), (4.0, 2.0));
         // A quarter of the 8 held, and 4 times 2 for the new sample.
         assert_eq!((spread.mean(), spread.squares()), (12.0, 10.0));
+    }
+
+    /// Adjusted: after n samples W is the sum of decay^k and W2 of
+    /// decay^2k, k from 0 to n - 1.
+    #[test]
+    fn adjusted_weight_sums_are_the_powers_of_the_decay() {
+        let (decay, mut sums) = (0.5, WeightSums::new());
+        assert_eq!(sums.admit_adjusted(decay), 1.0);
+        assert_eq!((sums.divisor(), sums.freedom()), (0.0, 0.0));
+        assert_eq!(sums.admit_adjusted(decay), 1.0 / 1.5);
+        assert_eq!(sums.admit_adjusted(decay), 1.0 / 1.75);
+        // W = 1.75, W2 = 1 + 1/4 + 1/16.
+        assert_eq!(sums.sum(), 1.75);
+        assert_eq!(sums.divisor(), 1.75 - 1.3125 / 1.75);
+        assert_eq!(sums.freedom(), 1.0 - 1.3125 / (1.75 * 1.75));
+        assert_eq!(sums.divisor(), sums.sum() * sums.freedom());
+    }
+
+    /// Unadjusted: the first sample has the whole weight, and the weights
+    /// sum to 1 from then on.
+    #[test]
+    fn unadjusted_weight_sums_stay_at_one() {
+        let (alpha, mut sums) = (0.25, WeightSums::new());
+        assert_eq!(sums.admit_unadjusted(alpha, 1.0 - alpha), 1.0);
+        assert_eq!((sums.sum(), sums.freedom()), (1.0, 0.0));
+        assert_eq!(sums.admit_unadjusted(alpha, 1.0 - alpha), alpha);
+        // The weights are 0.75 and 0.25.
+        assert_eq!(sums.sum(), 1.0);
+        assert_eq!(sums.freedom(), 1.0 - (0.5625 + 0.0625));
+    }
+
+    /// The converged sums are where a long history arrives, and stay.
+    #[test]
+    fn converged_weight_sums_are_fixed_points() {
+        let alpha = 0.2;
+        let decay = 1.0 - alpha;
+        let (mut adjusted, mut unadjusted) = (WeightSums::new(), WeightSums::new());
+        for _ in 0..400 {
+            let _ = adjusted.admit_adjusted(decay);
+            let _ = unadjusted.admit_unadjusted(alpha, decay);
+        }
+        let close = |a: WeightSums, b: WeightSums| {
+            (a.sum() / b.sum() - 1.0).abs() < 1e-12
+                && (a.freedom() / b.freedom() - 1.0).abs() < 1e-12
+        };
+        assert!(close(adjusted, WeightSums::converged_adjusted(alpha)));
+        assert!(close(unadjusted, WeightSums::converged_unadjusted(alpha)));
+        // The two forms leave the same degrees of freedom.
+        let (a, u) = (
+            WeightSums::converged_adjusted(alpha),
+            WeightSums::converged_unadjusted(alpha),
+        );
+        assert!((a.freedom() / u.freedom() - 1.0).abs() < 1e-15);
+        // No samples: no freedom to speak of.
+        assert!(WeightSums::new().freedom().is_nan());
     }
 
     #[test]

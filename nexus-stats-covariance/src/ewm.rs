@@ -5,22 +5,22 @@ use alloc::boxed::Box;
 use alloc::vec;
 use core::marker::PhantomData;
 use nexus_stats_core::math::{LIMIT_FOR_SQUARES, MulAdd, POWER_LIMIT, check_input};
-use nexus_stats_core::parts::{EwWeight, Warmup};
+use nexus_stats_core::parts::{EwWeight, Warmup, Weight, WeightSums};
 use nexus_stats_core::{ConfigError, DataError};
 
 /// What the marker types do. Private, so that the public traits can be
 /// named as bounds and nothing of this can be called or implemented from
 /// outside.
 mod sealed {
-    use super::Weights;
+    use nexus_stats_core::parts::{Weight, WeightSums};
 
     pub trait Weighting {
         /// Takes in one sample's weight, and returns its share of the
         /// total.
-        fn admit(weights: &mut Weights, alpha: f64, decay: f64) -> f64;
+        fn admit(sums: &mut WeightSums, weight: Weight) -> f64;
 
         /// The weights after a long history.
-        fn converged(alpha: f64) -> Weights;
+        fn converged(alpha: f64) -> WeightSums;
     }
 
     pub trait Bias {
@@ -70,70 +70,27 @@ pub struct Unbiased;
 #[derive(Debug, Clone, Copy)]
 pub struct Population;
 
-/// The sum of the samples' weights and of their squares.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Weights {
-    sum: f64,
-    squares: f64,
-}
-
-impl Weights {
-    const NONE: Self = Self {
-        sum: 0.0,
-        squares: 0.0,
-    };
-
-    /// One sample, which is all there is.
-    const ONE: Self = Self {
-        sum: 1.0,
-        squares: 1.0,
-    };
-
-    /// The degrees of freedom left for a covariance, as a fraction of the
-    /// weight: `1 - W2 / W^2`. Zero for one sample.
-    #[inline]
-    fn freedom(self) -> f64 {
-        1.0 - self.squares / (self.sum * self.sum)
-    }
-}
-
 impl sealed::Weighting for Adjusted {
     #[inline]
-    fn admit(weights: &mut Weights, _alpha: f64, decay: f64) -> f64 {
-        // Every earlier weight decays; the new sample enters at weight 1.
-        weights.sum = decay.fma(weights.sum, 1.0);
-        weights.squares = (decay * decay).fma(weights.squares, 1.0);
-        1.0 / weights.sum
+    fn admit(sums: &mut WeightSums, weight: Weight) -> f64 {
+        sums.admit_adjusted(weight.complement())
     }
 
     #[inline]
-    fn converged(alpha: f64) -> Weights {
-        Weights {
-            sum: 1.0 / alpha,
-            squares: 1.0 / (alpha * (2.0 - alpha)),
-        }
+    fn converged(alpha: f64) -> WeightSums {
+        WeightSums::converged_adjusted(alpha)
     }
 }
 
 impl sealed::Weighting for Unadjusted {
     #[inline]
-    fn admit(weights: &mut Weights, alpha: f64, decay: f64) -> f64 {
-        if weights.sum == 0.0 {
-            *weights = Weights::ONE;
-            return 1.0;
-        }
-        // The weights always sum to 1: the old ones to `decay`, and the
-        // new one is `alpha`.
-        weights.squares = (decay * decay).fma(weights.squares, alpha * alpha);
-        alpha
+    fn admit(sums: &mut WeightSums, weight: Weight) -> f64 {
+        sums.admit_unadjusted(weight.alpha(), weight.complement())
     }
 
     #[inline]
-    fn converged(alpha: f64) -> Weights {
-        Weights {
-            sum: 1.0,
-            squares: alpha / (2.0 - alpha),
-        }
+    fn converged(alpha: f64) -> WeightSums {
+        WeightSums::converged_unadjusted(alpha)
     }
 }
 
@@ -217,9 +174,10 @@ pub struct EwmCovariance<A = Adjusted, B = Unbiased> {
     matrix: CovarianceMatrix,
     /// Each variable's distance from its mean, for the sample in hand.
     deviations: Box<[f64]>,
-    alpha: f64,
-    decay: f64,
-    weights: Weights,
+    /// The weight of a new sample once the history is long, and what an
+    /// old one keeps.
+    weight: Weight,
+    sums: WeightSums,
     min_samples: u64,
     warmup: Warmup,
     /// A seed without means takes them from the first sample.
@@ -315,7 +273,7 @@ impl<A: Weighting, B: Bias> EwmCovariance<A, B> {
     #[inline]
     #[must_use]
     pub fn is_primed(&self) -> bool {
-        self.warmup.is_primed() && B::defined(self.weights.freedom())
+        self.warmup.is_primed() && B::defined(self.sums.freedom())
     }
 
     /// Samples needed before there is an estimate.
@@ -343,7 +301,7 @@ impl<A: Weighting, B: Bias> EwmCovariance<A, B> {
     #[inline]
     #[must_use]
     pub fn alpha(&self) -> f64 {
-        self.alpha
+        self.weight.alpha()
     }
 
     /// Resets to no samples. A seed is forgotten:
@@ -353,7 +311,7 @@ impl<A: Weighting, B: Bias> EwmCovariance<A, B> {
         entries.fill(0.0);
         means.fill(0.0);
         self.matrix.set_has_means(false);
-        self.weights = Weights::NONE;
+        self.sums = WeightSums::new();
         self.warmup = Warmup::new(self.min_samples, false);
         self.awaits_means = false;
     }
@@ -381,7 +339,7 @@ impl<A: Weighting, B: Bias> EwmCovariance<A, B> {
     fn seed_from(&mut self, seed: &CovarianceMatrix) {
         self.matrix.copy_from(seed);
         self.awaits_means = seed.means().is_none();
-        self.weights = A::converged(self.alpha);
+        self.sums = A::converged(self.weight.alpha());
         self.warmup = Warmup::new(self.min_samples, true);
     }
 
@@ -395,9 +353,9 @@ impl<A: Weighting, B: Bias> EwmCovariance<A, B> {
     /// coefficients.
     #[inline]
     fn admit(&mut self) -> Step {
-        let divisor_before = B::divisor(self.weights.freedom());
-        let share = A::admit(&mut self.weights, self.alpha, self.decay);
-        let divisor = B::divisor(self.weights.freedom());
+        let divisor_before = B::divisor(self.sums.freedom());
+        let share = A::admit(&mut self.sums, self.weight);
+        let divisor = B::divisor(self.sums.freedom());
         Step {
             share,
             kept: (1.0 - share) * (divisor_before / divisor),
@@ -418,7 +376,7 @@ impl<A, B> core::fmt::Debug for EwmCovariance<A, B> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("EwmCovariance")
             .field("matrix", &self.matrix)
-            .field("alpha", &self.alpha)
+            .field("alpha", &self.weight.alpha())
             .field("count", &self.warmup.count())
             .finish_non_exhaustive()
     }
@@ -510,9 +468,8 @@ impl<A: Weighting, B: Bias> EwmCovarianceBuilder<A, B> {
         let mut live = EwmCovariance {
             matrix: CovarianceMatrix::zeros(dim)?,
             deviations: vec![0.0; dim].into_boxed_slice(),
-            alpha,
-            decay: 1.0 - alpha,
-            weights: Weights::NONE,
+            weight: Weight::new(alpha),
+            sums: WeightSums::new(),
             min_samples: self.min_samples,
             warmup: Warmup::new(self.min_samples, false),
             awaits_means: false,
