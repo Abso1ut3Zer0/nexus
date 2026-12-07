@@ -10,6 +10,15 @@ contained.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`EwmVar` checks a seed against the limits `checked_update` works
+  to.** A seed mean above `1e120` in magnitude, or a seed variance above
+  `1e240`, is refused by `build` and by `reset_with_seed`, where any
+  finite mean and any finite non-negative variance used to pass. With a
+  mean of `1e200`, say, a sample `checked_update` accepted could square
+  to infinity. `EwmCovariance` checks its seed the same way.
+
 ### Changed (breaking)
 
 - **`Hampel` is the published Hampel filter.** One `threshold`, default 3:

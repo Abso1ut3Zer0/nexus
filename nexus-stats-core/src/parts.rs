@@ -485,7 +485,7 @@ impl WeightSums {
     }
 
     /// What a sum of weighted squared deviations is divided by for an
-    /// unbiased variance: `W - W2 / W`. Zero for one sample.
+    /// unbiased variance: `W - W2 / W`. Zero for one sample, and NaN for none.
     #[inline]
     #[must_use]
     pub fn divisor(self) -> f64 {

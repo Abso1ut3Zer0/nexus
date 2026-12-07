@@ -198,8 +198,10 @@ impl EwmVar {
     ///
     /// # Errors
     ///
-    /// `Invalid` if `mean` is not finite or `variance` is not finite and
-    /// non-negative. The tracker is left unchanged.
+    /// `Invalid` if `mean` is above `1e120` in magnitude or `variance` is
+    /// not from 0 to `1e240`: beyond what
+    /// [`checked_update`](Self::checked_update) can keep finite. A NaN is
+    /// neither. The tracker is left unchanged.
     ///
     /// # Examples
     ///
@@ -262,7 +264,8 @@ impl EwmVarBuilder {
     /// Starts the tracker converged on this mean and variance.
     ///
     /// A reading is available at once (`min_samples` no longer applies) and
-    /// `reset()` returns to the seed.
+    /// `reset()` returns to the seed. `build` refuses a mean above `1e120`
+    /// in magnitude or a variance not from 0 to `1e240`.
     #[must_use]
     pub fn seed(mut self, mean: f64, variance: f64) -> Self {
         self.seed = Some(MeanVariance { mean, variance });
@@ -276,8 +279,8 @@ impl EwmVarBuilder {
     /// - `Missing("alpha")` if none of `alpha`, `halflife`, `span` was set.
     /// - `Invalid` if `alpha` is outside (0, 1), `halflife` is not positive
     ///   and finite, or `span` is below 2; the message names the knob set.
-    /// - `Invalid` if `min_samples` is below 2, or the seed is not a finite
-    ///   mean and a finite non-negative variance.
+    /// - `Invalid` if `min_samples` is below 2, or the seed is not a mean
+    ///   within `1e120` and a variance from 0 to `1e240`.
     pub fn build(self) -> Result<EwmVar, nexus_stats_core::ConfigError> {
         let alpha = self
             .weight
@@ -304,10 +307,17 @@ impl EwmVarBuilder {
     }
 }
 
+/// `Ok` if a seed is within what a checked update keeps finite: a mean a
+/// sample can be subtracted from and squared, and a variance of such
+/// samples.
 fn check_seed(seed: MeanVariance) -> Result<(), nexus_stats_core::ConfigError> {
-    if !seed.mean.is_finite() || !nexus_stats_core::math::nonnegative_finite(seed.variance) {
+    use nexus_stats_core::math::{LIMIT_FOR_SQUARES, POWER_LIMIT};
+    // Written so that a NaN fails both.
+    let mean_fits = seed.mean.abs() <= LIMIT_FOR_SQUARES;
+    let variance_fits = (0.0..=POWER_LIMIT).contains(&seed.variance);
+    if !(mean_fits && variance_fits) {
         return Err(nexus_stats_core::ConfigError::Invalid(
-            "seed needs a finite mean and a finite non-negative variance",
+            "seed needs a mean within 1e120 and a variance from 0 to 1e240",
         ));
     }
     Ok(())
@@ -552,10 +562,45 @@ mod tests {
         let mut ew = EwmVar::builder().alpha(0.5).build().unwrap();
         ew.update(1.0);
         let before = ew.update(3.0);
-        for (mean, variance) in [(f64::NAN, 1.0), (0.0, -1.0), (0.0, f64::INFINITY)] {
+        for (mean, variance) in [
+            (f64::NAN, 1.0),
+            (0.0, -1.0),
+            (0.0, f64::INFINITY),
+            (0.0, f64::NAN),
+            (f64::INFINITY, 1.0),
+            // Finite, and beyond what a checked update keeps finite.
+            (1e121, 1.0),
+            (-1e121, 1.0),
+            (0.0, 1e241),
+        ] {
             assert!(ew.reset_with_seed(mean, variance).is_err());
+            assert!(
+                EwmVar::builder()
+                    .alpha(0.5)
+                    .seed(mean, variance)
+                    .build()
+                    .is_err()
+            );
         }
         assert_eq!((ew.count(), ew.value()), (2, before));
+    }
+
+    /// At the limits a seed is taken, and no checked sample can then
+    /// carry the variance past what an `f64` holds.
+    #[test]
+    fn a_seed_at_the_limits_keeps_checked_updates_finite() {
+        let mut ew = EwmVar::builder()
+            .alpha(0.5)
+            .seed(1e120, 1e240)
+            .build()
+            .unwrap();
+        assert_eq!(ew.value().unwrap().variance, 1e240);
+        // The farthest a checked sample can be from that mean.
+        for _ in 0..200 {
+            let reading = ew.checked_update(-1e120).unwrap().unwrap();
+            assert!(reading.mean.is_finite() && reading.variance.is_finite());
+        }
+        assert!(ew.reset_with_seed(-1e120, 0.0).is_ok());
     }
 
     #[test]
@@ -609,7 +654,7 @@ mod tests {
         ] {
             assert_eq!(
                 b().alpha(0.1).seed(mean, variance).build().unwrap_err(),
-                Invalid("seed needs a finite mean and a finite non-negative variance")
+                Invalid("seed needs a mean within 1e120 and a variance from 0 to 1e240")
             );
         }
         assert!(b().alpha(0.1).seed(0.0, 0.0).build().is_ok());
